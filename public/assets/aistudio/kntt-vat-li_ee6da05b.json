@@ -1,0 +1,114 @@
+{
+  "source": "Danh mục chương, bài lấy từ trang giải SGK Vật lí 10, 11, 12 bộ Kết nối tri thức với cuộc sống trên loigiaihay.com (đã đối chiếu thêm với mục lục Vật lí 12 và tên một số bài trên các trang kết quả tìm kiếm). Cột tags là gợi ý loại hình minh họa do người soạn app đặt, KHÔNG phải nội dung sách; chỉnh được trong app.",
+  "book": "Kết nối tri thức với cuộc sống",
+  "program": "GDPT 2018",
+  "subject": "Vật lí",
+  "grades": {
+    "10": { "chapters": [
+      { "no": 1, "title": "Mở đầu", "lessons": [
+        { "no": 1, "title": "Làm quen với vật lí", "tags": [] },
+        { "no": 2, "title": "Các quy tắc an toàn trong phòng thực hành vật lí", "tags": [] },
+        { "no": 3, "title": "Thực hành tính sai số trong phép đo. Ghi kết quả đo", "tags": ["table_measure"] } ] },
+      { "no": 2, "title": "Động học", "lessons": [
+        { "no": 4, "title": "Độ dịch chuyển và quãng đường đi được", "tags": ["displacement_path"] },
+        { "no": 5, "title": "Tốc độ và vận tốc", "tags": ["two_vehicles"] },
+        { "no": 6, "title": "Thực hành: Đo tốc độ của vật chuyển động", "tags": ["experiment_setup"] },
+        { "no": 7, "title": "Đồ thị độ dịch chuyển - thời gian", "tags": ["dx_t_graph"] },
+        { "no": 8, "title": "Chuyển động biến đổi. Gia tốc", "tags": ["vt_graph"] },
+        { "no": 9, "title": "Chuyển động thẳng biến đổi đều", "tags": ["vt_graph", "dx_t_graph", "two_vehicles"] },
+        { "no": 10, "title": "Sự rơi tự do", "tags": ["free_fall", "vt_graph"] },
+        { "no": 11, "title": "Thực hành: Đo gia tốc rơi tự do", "tags": ["experiment_setup", "free_fall"] },
+        { "no": 12, "title": "Chuyển động ném", "tags": ["projectile"] } ] },
+      { "no": 3, "title": "Động lực học", "lessons": [
+        { "no": 13, "title": "Tổng hợp và phân tích lực. Cân bằng lực", "tags": ["force_vectors"] },
+        { "no": 14, "title": "Định luật 1 Newton", "tags": ["force_vectors"] },
+        { "no": 15, "title": "Định luật 2 Newton", "tags": ["force_vectors", "incline"] },
+        { "no": 16, "title": "Định luật 3 Newton", "tags": ["force_vectors"] },
+        { "no": 17, "title": "Trọng lực và lực căng", "tags": ["force_vectors", "pulley"] },
+        { "no": 18, "title": "Lực ma sát", "tags": ["incline", "force_vectors"] },
+        { "no": 19, "title": "Lực cản và lực nâng", "tags": ["force_vectors"] },
+        { "no": 20, "title": "Một số ví dụ về cách giải các bài toán thuộc phần động lực học", "tags": ["incline", "pulley", "force_vectors"] },
+        { "no": 21, "title": "Moment lực. Cân bằng của vật rắn", "tags": ["lever"] },
+        { "no": 22, "title": "Thực hành: Tổng hợp lực", "tags": ["experiment_setup", "force_vectors"] } ] },
+      { "no": 4, "title": "Năng lượng, công, công suất", "lessons": [
+        { "no": 23, "title": "Năng lượng. Công cơ học", "tags": ["incline", "force_vectors"] },
+        { "no": 24, "title": "Công suất", "tags": [] },
+        { "no": 25, "title": "Động năng, thế năng", "tags": ["incline", "free_fall"] },
+        { "no": 26, "title": "Cơ năng và định luật bảo toàn cơ năng", "tags": ["incline", "pendulum", "free_fall"] },
+        { "no": 27, "title": "Hiệu suất", "tags": [] } ] },
+      { "no": 5, "title": "Động lượng", "lessons": [
+        { "no": 28, "title": "Động lượng", "tags": ["collision"] },
+        { "no": 29, "title": "Định luật bảo toàn động lượng", "tags": ["collision"] },
+        { "no": 30, "title": "Thực hành: Xác định động lượng của vật trước và sau va chạm", "tags": ["experiment_setup", "collision"] } ] },
+      { "no": 6, "title": "Chuyển động tròn", "lessons": [
+        { "no": 31, "title": "Động học của chuyển động tròn đều", "tags": ["circular"] },
+        { "no": 32, "title": "Lực hướng tâm và gia tốc hướng tâm", "tags": ["circular", "force_vectors"] } ] },
+      { "no": 7, "title": "Biến dạng của vật rắn. Áp suất chất lỏng", "lessons": [
+        { "no": 33, "title": "Biến dạng của vật rắn", "tags": ["spring"] },
+        { "no": 34, "title": "Khối lượng riêng. Áp suất chất lỏng", "tags": ["fluid"] } ] }
+    ] },
+    "11": { "chapters": [
+      { "no": 1, "title": "Dao động", "lessons": [
+        { "no": 1, "title": "Dao động điều hòa", "tags": ["oscillation_graph"] },
+        { "no": 2, "title": "Mô tả dao động điều hòa", "tags": ["oscillation_graph"] },
+        { "no": 3, "title": "Vận tốc, gia tốc trong dao động điều hòa", "tags": ["oscillation_graph"] },
+        { "no": 4, "title": "Bài tập về dao động điều hòa", "tags": ["oscillation_graph", "spring"] },
+        { "no": 5, "title": "Động năng. Thế năng. Sự chuyển hóa năng lượng trong dao động điều hòa", "tags": ["oscillation_graph", "energy_graph"] },
+        { "no": 6, "title": "Dao động tắt dần. Dao động cưỡng bức. Hiện tượng cộng hưởng", "tags": ["resonance_graph"] },
+        { "no": 7, "title": "Bài tập về sự chuyển hóa năng lượng trong dao động điều hòa", "tags": ["energy_graph"] } ] },
+      { "no": 2, "title": "Sóng", "lessons": [
+        { "no": 8, "title": "Mô tả sóng", "tags": ["wave_graph"] },
+        { "no": 9, "title": "Sóng ngang. Sóng dọc. Sự truyền năng lượng của sóng cơ", "tags": ["wave_graph"] },
+        { "no": 10, "title": "Thực hành: Đo tần số của sóng âm", "tags": ["experiment_setup"] },
+        { "no": 11, "title": "Sóng điện từ", "tags": [] },
+        { "no": 12, "title": "Giao thoa sóng", "tags": ["wave_interference"] },
+        { "no": 13, "title": "Sóng dừng", "tags": ["standing_wave"] },
+        { "no": 14, "title": "Bài tập về sóng", "tags": ["wave_graph", "standing_wave"] },
+        { "no": 15, "title": "Thực hành: Đo tốc độ truyền âm", "tags": ["experiment_setup"] } ] },
+      { "no": 3, "title": "Điện trường", "lessons": [
+        { "no": 16, "title": "Lực tương tác giữa hai điện tích", "tags": ["point_charges"] },
+        { "no": 17, "title": "Khái niệm điện trường", "tags": ["field_lines", "point_charges"] },
+        { "no": 18, "title": "Điện trường đều", "tags": ["field_lines"] },
+        { "no": 19, "title": "Thế năng điện", "tags": ["field_lines"] },
+        { "no": 20, "title": "Điện thế", "tags": ["field_lines"] },
+        { "no": 21, "title": "Tụ điện", "tags": ["capacitor"] } ] },
+      { "no": 4, "title": "Dòng điện. Mạch điện", "lessons": [
+        { "no": 22, "title": "Cường độ dòng điện", "tags": ["circuit"] },
+        { "no": 23, "title": "Điện trở. Định luật Ohm", "tags": ["circuit", "iv_graph"] },
+        { "no": 24, "title": "Nguồn điện", "tags": ["circuit"] },
+        { "no": 25, "title": "Năng lượng và công suất điện", "tags": ["circuit"] },
+        { "no": 26, "title": "Thực hành: Đo suất điện động và điện trở trong của pin điện hóa", "tags": ["circuit", "experiment_setup"] } ] }
+    ] },
+    "12": { "chapters": [
+      { "no": 1, "title": "Vật lí nhiệt", "lessons": [
+        { "no": 1, "title": "Cấu trúc của chất. Sự chuyển thể", "tags": [] },
+        { "no": 2, "title": "Nội năng. Định luật I của nhiệt động lực học", "tags": [] },
+        { "no": 3, "title": "Nhiệt độ. Thang nhiệt độ - Nhiệt kế", "tags": [] },
+        { "no": 4, "title": "Nhiệt dung riêng", "tags": ["heating_curve", "experiment_setup"] },
+        { "no": 5, "title": "Nhiệt nóng chảy riêng", "tags": ["heating_curve"] },
+        { "no": 6, "title": "Nhiệt hóa hơi riêng", "tags": ["heating_curve"] },
+        { "no": 7, "title": "Bài tập về vật lí nhiệt", "tags": ["heating_curve"] } ] },
+      { "no": 2, "title": "Khí lí tưởng", "lessons": [
+        { "no": 8, "title": "Mô hình động học phân tử chất khí", "tags": ["gas_model"] },
+        { "no": 9, "title": "Định luật Boyle", "tags": ["gas_graph"] },
+        { "no": 10, "title": "Định luật Charles", "tags": ["gas_graph"] },
+        { "no": 11, "title": "Phương trình trạng thái của khí lí tưởng", "tags": ["gas_graph"] },
+        { "no": 12, "title": "Áp suất khí theo mô hình động học phân tử. Quan hệ giữa động năng phân tử và nhiệt độ", "tags": ["gas_model"] },
+        { "no": 13, "title": "Bài tập về khí lí tưởng", "tags": ["gas_graph"] } ] },
+      { "no": 3, "title": "Từ trường", "lessons": [
+        { "no": 14, "title": "Từ trường", "tags": ["magnetic_field_lines"] },
+        { "no": 15, "title": "Lực từ tác dụng lên dây dẫn mang dòng điện. Cảm ứng từ", "tags": ["force_on_wire", "magnetic_field_lines"] },
+        { "no": 16, "title": "Từ thông. Hiện tượng cảm ứng điện từ", "tags": ["induction"] },
+        { "no": 17, "title": "Máy phát điện xoay chiều", "tags": ["generator"] },
+        { "no": 18, "title": "Ứng dụng hiện tượng cảm ứng điện từ", "tags": ["induction"] },
+        { "no": 19, "title": "Điện từ trường. Mô hình sóng điện từ", "tags": [] },
+        { "no": 20, "title": "Bài tập về từ trường", "tags": ["magnetic_field_lines", "force_on_wire", "induction"] } ] },
+      { "no": 4, "title": "Vật lí hạt nhân", "lessons": [
+        { "no": 21, "title": "Cấu trúc hạt nhân", "tags": ["nuclear_model"] },
+        { "no": 22, "title": "Phản ứng hạt nhân và năng lượng liên kết", "tags": ["nuclear_model"] },
+        { "no": 23, "title": "Hiện tượng phóng xạ", "tags": ["decay_graph"] },
+        { "no": 24, "title": "Công nghiệp hạt nhân", "tags": [] },
+        { "no": 25, "title": "Bài tập về vật lí hạt nhân", "tags": ["decay_graph"] } ] }
+    ] }
+  }
+}

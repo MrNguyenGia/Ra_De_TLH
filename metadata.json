@@ -1,0 +1,6 @@
+{
+  "name": "Ra đề Toán - Lí - Hóa",
+  "description": "Ứng dụng tạo câu hỏi Toán, Vật lí, Hóa học có cấu trúc bằng AI dành cho giáo viên không cần biết LaTeX, hiển thị công thức KaTeX và kho mẫu hình TikZ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ra đề Toán - Lí - Hóa</title>
+    <meta
+      name="description"
+      content="Ứng dụng tạo câu hỏi Toán, Vật lí, Hóa học có cấu trúc bằng AI dành cho giáo viên không cần biết LaTeX, hiển thị công thức KaTeX và kho mẫu hình TikZ."
+    />
+    <meta property="og:title" content="Ra đề Toán - Lí - Hóa" />
+    <meta
+      property="og:description"
+      content="Ứng dụng tạo câu hỏi Toán, Vật lí, Hóa học có cấu trúc bằng AI dành cho giáo viên không cần biết LaTeX, hiển thị công thức KaTeX và kho mẫu hình TikZ."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/tikzjax/fonts.min.css" />
+    <script>
+      window.TikzJaxOptions = {
+        renderTimeout: 30000,
+        maxRetries: 1,
+        restartWorkerOnFail: true,
+        workerPool: {
+          enabled: true,
+          maxWorkers: 2,
+          reserveCpuCores: 1,
+          useDeviceMemory: true,
+          initializationRetries: 1,
+        },
+        theme: {
+          adaptiveColors: {
+            enabled: false,
+          },
+        },
+      };
+    </script>
+    <script src="/tikzjax/tikzjax.min.js" defer></script>
+  </head>
+  <body class="bg-[#f3f7fc] text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

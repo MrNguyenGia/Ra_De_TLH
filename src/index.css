@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f3f7fc;
+    background-image:
+      radial-gradient(ellipse 75% 440px at 50% -140px, rgba(37, 99, 235, 0.1), transparent),
+      radial-gradient(ellipse 50% 300px at 90% 0%, rgba(13, 148, 136, 0.06), transparent);
+    background-attachment: fixed;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .surface-card {
+    @apply rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-14px_rgba(15,23,42,0.1)];
+  }
+
+  .control-input {
+    @apply rounded-xl border border-slate-300/90 bg-white text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] transition-colors duration-150 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 focus:outline-none;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 font-semibold text-white shadow-[0_6px_16px_-4px_rgba(29,78,216,0.42)] transition-all duration-150 hover:from-blue-500 hover:via-blue-600 hover:to-indigo-600 hover:shadow-[0_10px_22px_-4px_rgba(29,78,216,0.5)] hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-none whitespace-nowrap shrink-0;
+  }
+
+  .btn-overleaf {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-white shadow-[0_6px_16px_-4px_rgba(5,150,105,0.4)] transition-all duration-150 hover:from-emerald-500 hover:to-teal-500 hover:shadow-[0_10px_22px_-4px_rgba(5,150,105,0.48)] hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300/90 bg-white font-semibold text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-all duration-150 hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-800 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+  }
+
+  .btn-tint-blue {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/90 font-semibold text-blue-800 shadow-[0_1px_2px_rgba(37,99,235,0.08)] transition-all duration-150 hover:border-blue-300 hover:bg-blue-100/90 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+  }
+
+  .btn-tint-emerald {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/90 font-semibold text-emerald-800 shadow-[0_1px_2px_rgba(5,150,105,0.08)] transition-all duration-150 hover:border-emerald-300 hover:bg-emerald-100/90 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+  }
+
+  .btn-danger-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white font-semibold text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 whitespace-nowrap shrink-0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-primary,
+  .btn-overleaf,
+  .btn-secondary,
+  .btn-tint-blue,
+  .btn-tint-emerald,
+  .btn-danger-ghost {
+    transition: none;
+    transform: none;
+  }
+}
+
+.katex-display {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.125rem;
+}

@@ -1,0 +1,837 @@
+{
+  "source": "Danh mục chương, bài lấy từ trang giải SGK Vật lí 10, 11, 12 bộ Kết nối tri thức với cuộc sống trên loigiaihay.com (đã đối chiếu thêm với mục lục Vật lí 12 và tên một số bài trên các trang kết quả tìm kiếm). Cột tags là id các mẫu hình trong figureLibrary.js phù hợp với bài (sinh tự động từ kho mẫu hình; chỉnh được trong app).",
+  "book": "Kết nối tri thức với cuộc sống",
+  "program": "GDPT 2018",
+  "subject": "Vật lí",
+  "grades": {
+    "10": {
+      "chapters": [
+        {
+          "no": 1,
+          "title": "Mở đầu",
+          "lessons": [
+            {
+              "no": 1,
+              "title": "Làm quen với vật lí",
+              "tags": [
+                "method_flow"
+              ]
+            },
+            {
+              "no": 2,
+              "title": "Các quy tắc an toàn trong phòng thực hành vật lí",
+              "tags": [
+                "safety_signs"
+              ]
+            },
+            {
+              "no": 3,
+              "title": "Thực hành tính sai số trong phép đo. Ghi kết quả đo",
+              "tags": [
+                "data_table",
+                "ruler_reading",
+                "bar_chart"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "title": "Động học",
+          "lessons": [
+            {
+              "no": 4,
+              "title": "Độ dịch chuyển và quãng đường đi được",
+              "tags": [
+                "displacement_path",
+                "displacement_grid"
+              ]
+            },
+            {
+              "no": 5,
+              "title": "Tốc độ và vận tốc",
+              "tags": [
+                "two_vehicles",
+                "boat_river",
+                "dx_t_graph",
+                "xt_graph"
+              ]
+            },
+            {
+              "no": 6,
+              "title": "Thực hành: Đo tốc độ của vật chuyển động",
+              "tags": [
+                "data_table",
+                "photogate_track"
+              ]
+            },
+            {
+              "no": 7,
+              "title": "Đồ thị độ dịch chuyển - thời gian",
+              "tags": [
+                "dx_t_graph"
+              ]
+            },
+            {
+              "no": 8,
+              "title": "Chuyển động biến đổi. Gia tốc",
+              "tags": [
+                "vt_graph",
+                "at_graph"
+              ]
+            },
+            {
+              "no": 9,
+              "title": "Chuyển động thẳng biến đổi đều",
+              "tags": [
+                "two_vehicles",
+                "vt_graph",
+                "at_graph",
+                "xt_graph",
+                "xt_parabola"
+              ]
+            },
+            {
+              "no": 10,
+              "title": "Sự rơi tự do",
+              "tags": [
+                "vt_graph",
+                "free_fall",
+                "free_fall_strobe",
+                "terminal_velocity_graph"
+              ]
+            },
+            {
+              "no": 11,
+              "title": "Thực hành: Đo gia tốc rơi tự do",
+              "tags": [
+                "data_table",
+                "photogate_track",
+                "free_fall_strobe",
+                "exp_free_fall"
+              ]
+            },
+            {
+              "no": 12,
+              "title": "Chuyển động ném",
+              "tags": [
+                "projectile",
+                "projectile_horizontal"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "title": "Động lực học",
+          "lessons": [
+            {
+              "no": 13,
+              "title": "Tổng hợp và phân tích lực. Cân bằng lực",
+              "tags": [
+                "force_vectors",
+                "force_decompose",
+                "hanging_two_strings"
+              ]
+            },
+            {
+              "no": 14,
+              "title": "Định luật 1 Newton",
+              "tags": [
+                "force_vectors",
+                "hanging_two_strings",
+                "string_hang"
+              ]
+            },
+            {
+              "no": 15,
+              "title": "Định luật 2 Newton",
+              "tags": [
+                "block_horizontal",
+                "incline"
+              ]
+            },
+            {
+              "no": 16,
+              "title": "Định luật 3 Newton",
+              "tags": [
+                "block_horizontal",
+                "action_reaction"
+              ]
+            },
+            {
+              "no": 17,
+              "title": "Trọng lực và lực căng",
+              "tags": [
+                "hanging_two_strings",
+                "string_hang",
+                "pulley",
+                "connected_blocks"
+              ]
+            },
+            {
+              "no": 18,
+              "title": "Lực ma sát",
+              "tags": [
+                "block_horizontal",
+                "connected_blocks",
+                "incline"
+              ]
+            },
+            {
+              "no": 19,
+              "title": "Lực cản và lực nâng",
+              "tags": [
+                "drag_lift",
+                "terminal_velocity_graph"
+              ]
+            },
+            {
+              "no": 20,
+              "title": "Một số ví dụ về cách giải các bài toán thuộc phần động lực học",
+              "tags": [
+                "block_horizontal",
+                "pulley",
+                "connected_blocks",
+                "incline"
+              ]
+            },
+            {
+              "no": 21,
+              "title": "Moment lực. Cân bằng của vật rắn",
+              "tags": [
+                "lever",
+                "beam_wall",
+                "couple_forces"
+              ]
+            },
+            {
+              "no": 22,
+              "title": "Thực hành: Tổng hợp lực",
+              "tags": [
+                "data_table",
+                "exp_force_composition"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "title": "Năng lượng, công, công suất",
+          "lessons": [
+            {
+              "no": 23,
+              "title": "Năng lượng. Công cơ học",
+              "tags": [
+                "force_decompose",
+                "block_horizontal",
+                "incline",
+                "work_force",
+                "energy_flow"
+              ]
+            },
+            {
+              "no": 24,
+              "title": "Công suất",
+              "tags": [
+                "block_horizontal",
+                "work_force",
+                "power_lift"
+              ]
+            },
+            {
+              "no": 25,
+              "title": "Động năng, thế năng",
+              "tags": [
+                "free_fall",
+                "incline",
+                "roller_coaster",
+                "energy_bars"
+              ]
+            },
+            {
+              "no": 26,
+              "title": "Cơ năng và định luật bảo toàn cơ năng",
+              "tags": [
+                "free_fall",
+                "incline",
+                "roller_coaster",
+                "pendulum",
+                "energy_bars"
+              ]
+            },
+            {
+              "no": 27,
+              "title": "Hiệu suất",
+              "tags": [
+                "power_lift",
+                "roller_coaster",
+                "energy_flow"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 5,
+          "title": "Động lượng",
+          "lessons": [
+            {
+              "no": 28,
+              "title": "Động lượng",
+              "tags": [
+                "collision",
+                "recoil"
+              ]
+            },
+            {
+              "no": 29,
+              "title": "Định luật bảo toàn động lượng",
+              "tags": [
+                "collision",
+                "recoil"
+              ]
+            },
+            {
+              "no": 30,
+              "title": "Thực hành: Xác định động lượng của vật trước và sau va chạm",
+              "tags": [
+                "data_table",
+                "exp_air_track"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 6,
+          "title": "Chuyển động tròn",
+          "lessons": [
+            {
+              "no": 31,
+              "title": "Động học của chuyển động tròn đều",
+              "tags": [
+                "circular",
+                "clock_hands"
+              ]
+            },
+            {
+              "no": 32,
+              "title": "Lực hướng tâm và gia tốc hướng tâm",
+              "tags": [
+                "circular",
+                "conical_pendulum",
+                "car_bridge"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 7,
+          "title": "Biến dạng của vật rắn. Áp suất chất lỏng",
+          "lessons": [
+            {
+              "no": 33,
+              "title": "Biến dạng của vật rắn",
+              "tags": [
+                "spring_hooke",
+                "fdl_graph"
+              ]
+            },
+            {
+              "no": 34,
+              "title": "Khối lượng riêng. Áp suất chất lỏng",
+              "tags": [
+                "u_tube",
+                "pressure_depth",
+                "hydraulic_press"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "11": {
+      "chapters": [
+        {
+          "no": 1,
+          "title": "Dao động",
+          "lessons": [
+            {
+              "no": 1,
+              "title": "Dao động điều hòa",
+              "tags": [
+                "pendulum",
+                "spring_oscillator",
+                "sho_graph"
+              ]
+            },
+            {
+              "no": 2,
+              "title": "Mô tả dao động điều hòa",
+              "tags": [
+                "spring_oscillator",
+                "sho_graph",
+                "phase_circle"
+              ]
+            },
+            {
+              "no": 3,
+              "title": "Vận tốc, gia tốc trong dao động điều hòa",
+              "tags": [
+                "sho_graph",
+                "phase_circle"
+              ]
+            },
+            {
+              "no": 4,
+              "title": "Bài tập về dao động điều hòa",
+              "tags": [
+                "spring_oscillator",
+                "sho_graph"
+              ]
+            },
+            {
+              "no": 5,
+              "title": "Động năng. Thế năng. Sự chuyển hóa năng lượng trong dao động điều hòa",
+              "tags": [
+                "energy_bars",
+                "energy_sho_graph"
+              ]
+            },
+            {
+              "no": 6,
+              "title": "Dao động tắt dần. Dao động cưỡng bức. Hiện tượng cộng hưởng",
+              "tags": [
+                "resonance_curve",
+                "damped_oscillation"
+              ]
+            },
+            {
+              "no": 7,
+              "title": "Bài tập về sự chuyển hóa năng lượng trong dao động điều hòa",
+              "tags": [
+                "energy_bars",
+                "energy_sho_graph"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "title": "Sóng",
+          "lessons": [
+            {
+              "no": 8,
+              "title": "Mô tả sóng",
+              "tags": [
+                "wave_graph_ux",
+                "wave_graph_ut"
+              ]
+            },
+            {
+              "no": 9,
+              "title": "Sóng ngang. Sóng dọc. Sự truyền năng lượng của sóng cơ",
+              "tags": [
+                "wave_graph_ux",
+                "transverse_longitudinal"
+              ]
+            },
+            {
+              "no": 10,
+              "title": "Thực hành: Đo tần số của sóng âm",
+              "tags": [
+                "data_table",
+                "exp_sound_freq",
+                "exp_sound_speed"
+              ]
+            },
+            {
+              "no": 11,
+              "title": "Sóng điện từ",
+              "tags": [
+                "em_wave",
+                "em_spectrum"
+              ]
+            },
+            {
+              "no": 12,
+              "title": "Giao thoa sóng",
+              "tags": [
+                "wave_interference",
+                "interference_point"
+              ]
+            },
+            {
+              "no": 13,
+              "title": "Sóng dừng",
+              "tags": [
+                "standing_wave",
+                "air_column_pipe"
+              ]
+            },
+            {
+              "no": 14,
+              "title": "Bài tập về sóng",
+              "tags": [
+                "wave_graph_ux",
+                "wave_graph_ut",
+                "standing_wave"
+              ]
+            },
+            {
+              "no": 15,
+              "title": "Thực hành: Đo tốc độ truyền âm",
+              "tags": [
+                "data_table",
+                "exp_sound_freq",
+                "exp_sound_speed",
+                "air_column_pipe"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "title": "Điện trường",
+          "lessons": [
+            {
+              "no": 16,
+              "title": "Lực tương tác giữa hai điện tích",
+              "tags": [
+                "point_charges",
+                "three_charges"
+              ]
+            },
+            {
+              "no": 17,
+              "title": "Khái niệm điện trường",
+              "tags": [
+                "three_charges",
+                "field_lines",
+                "field_at_point"
+              ]
+            },
+            {
+              "no": 18,
+              "title": "Điện trường đều",
+              "tags": [
+                "field_lines",
+                "uniform_field_plates"
+              ]
+            },
+            {
+              "no": 19,
+              "title": "Thế năng điện",
+              "tags": [
+                "uniform_field_plates",
+                "field_work",
+                "equipotential"
+              ]
+            },
+            {
+              "no": 20,
+              "title": "Điện thế",
+              "tags": [
+                "uniform_field_plates",
+                "field_work",
+                "equipotential"
+              ]
+            },
+            {
+              "no": 21,
+              "title": "Tụ điện",
+              "tags": [
+                "capacitor",
+                "capacitor_circuit"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "title": "Dòng điện. Mạch điện",
+          "lessons": [
+            {
+              "no": 22,
+              "title": "Cường độ dòng điện",
+              "tags": [
+                "conductor_current",
+                "circuit_basic",
+                "iv_graph"
+              ]
+            },
+            {
+              "no": 23,
+              "title": "Điện trở. Định luật Ohm",
+              "tags": [
+                "circuit_series",
+                "circuit_parallel",
+                "circuit_mixed",
+                "iv_graph"
+              ]
+            },
+            {
+              "no": 24,
+              "title": "Nguồn điện",
+              "tags": [
+                "circuit_basic",
+                "ui_graph"
+              ]
+            },
+            {
+              "no": 25,
+              "title": "Năng lượng và công suất điện",
+              "tags": [
+                "circuit_basic",
+                "circuit_mixed"
+              ]
+            },
+            {
+              "no": 26,
+              "title": "Thực hành: Đo suất điện động và điện trở trong của pin điện hóa",
+              "tags": [
+                "data_table",
+                "ui_graph",
+                "exp_emf"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "12": {
+      "chapters": [
+        {
+          "no": 1,
+          "title": "Vật lí nhiệt",
+          "lessons": [
+            {
+              "no": 1,
+              "title": "Cấu trúc của chất. Sự chuyển thể",
+              "tags": [
+                "states_matter",
+                "phase_arrows"
+              ]
+            },
+            {
+              "no": 2,
+              "title": "Nội năng. Định luật I của nhiệt động lực học",
+              "tags": [
+                "piston_gas",
+                "gas_work_area"
+              ]
+            },
+            {
+              "no": 3,
+              "title": "Nhiệt độ. Thang nhiệt độ - Nhiệt kế",
+              "tags": [
+                "thermometer_scales"
+              ]
+            },
+            {
+              "no": 4,
+              "title": "Nhiệt dung riêng",
+              "tags": [
+                "data_table",
+                "heating_curve",
+                "calorimeter_setup",
+                "bar_chart"
+              ]
+            },
+            {
+              "no": 5,
+              "title": "Nhiệt nóng chảy riêng",
+              "tags": [
+                "heating_curve",
+                "calorimeter_setup",
+                "phase_arrows"
+              ]
+            },
+            {
+              "no": 6,
+              "title": "Nhiệt hóa hơi riêng",
+              "tags": [
+                "heating_curve",
+                "calorimeter_setup",
+                "phase_arrows"
+              ]
+            },
+            {
+              "no": 7,
+              "title": "Bài tập về vật lí nhiệt",
+              "tags": [
+                "heating_curve"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 2,
+          "title": "Khí lí tưởng",
+          "lessons": [
+            {
+              "no": 8,
+              "title": "Mô hình động học phân tử chất khí",
+              "tags": [
+                "gas_molecules",
+                "gas_wall"
+              ]
+            },
+            {
+              "no": 9,
+              "title": "Định luật Boyle",
+              "tags": [
+                "gas_graph",
+                "syringe_manometer"
+              ]
+            },
+            {
+              "no": 10,
+              "title": "Định luật Charles",
+              "tags": [
+                "gas_graph",
+                "charles_tube"
+              ]
+            },
+            {
+              "no": 11,
+              "title": "Phương trình trạng thái của khí lí tưởng",
+              "tags": [
+                "gas_graph",
+                "gas_work_area"
+              ]
+            },
+            {
+              "no": 12,
+              "title": "Áp suất khí theo mô hình động học phân tử. Quan hệ giữa động năng phân tử và nhiệt độ",
+              "tags": [
+                "gas_molecules",
+                "gas_wall"
+              ]
+            },
+            {
+              "no": 13,
+              "title": "Bài tập về khí lí tưởng",
+              "tags": [
+                "gas_graph",
+                "gas_work_area"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 3,
+          "title": "Từ trường",
+          "lessons": [
+            {
+              "no": 14,
+              "title": "Từ trường",
+              "tags": [
+                "magnetic_field_lines",
+                "magnet_compass"
+              ]
+            },
+            {
+              "no": 15,
+              "title": "Lực từ tác dụng lên dây dẫn mang dòng điện. Cảm ứng từ",
+              "tags": [
+                "force_on_wire",
+                "rail_rod"
+              ]
+            },
+            {
+              "no": 16,
+              "title": "Từ thông. Hiện tượng cảm ứng điện từ",
+              "tags": [
+                "rail_rod",
+                "induction",
+                "flux_loop",
+                "ac_waveform"
+              ]
+            },
+            {
+              "no": 17,
+              "title": "Máy phát điện xoay chiều",
+              "tags": [
+                "ac_waveform",
+                "generator"
+              ]
+            },
+            {
+              "no": 18,
+              "title": "Ứng dụng hiện tượng cảm ứng điện từ",
+              "tags": [
+                "induction",
+                "transformer",
+                "power_transmission"
+              ]
+            },
+            {
+              "no": 19,
+              "title": "Điện từ trường. Mô hình sóng điện từ",
+              "tags": [
+                "em_wave",
+                "em_spectrum"
+              ]
+            },
+            {
+              "no": 20,
+              "title": "Bài tập về từ trường",
+              "tags": [
+                "magnetic_field_lines",
+                "rail_rod"
+              ]
+            }
+          ]
+        },
+        {
+          "no": 4,
+          "title": "Vật lí hạt nhân",
+          "lessons": [
+            {
+              "no": 21,
+              "title": "Cấu trúc hạt nhân",
+              "tags": [
+                "nuclear_model"
+              ]
+            },
+            {
+              "no": 22,
+              "title": "Phản ứng hạt nhân và năng lượng liên kết",
+              "tags": [
+                "nuclear_reaction",
+                "binding_energy_curve",
+                "chain_reaction"
+              ]
+            },
+            {
+              "no": 23,
+              "title": "Hiện tượng phóng xạ",
+              "tags": [
+                "decay_graph",
+                "bar_chart",
+                "ln_decay_graph"
+              ]
+            },
+            {
+              "no": 24,
+              "title": "Công nghiệp hạt nhân",
+              "tags": [
+                "nuclear_reaction",
+                "reactor_diagram",
+                "chain_reaction"
+              ]
+            },
+            {
+              "no": 25,
+              "title": "Bài tập về vật lí hạt nhân",
+              "tags": [
+                "decay_graph",
+                "ln_decay_graph"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

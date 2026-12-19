@@ -1,0 +1,25 @@
+global.FigureLibrary = require('./figureLibrary.js');
+const T = require('./examTemplate.js'), assert = require('assert');
+const exam = require('./sampleExam.js');
+let n = 0; const t = (name, f) => { f(); n++; console.log('ok', name); };
+const bal = s => { let d = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { i++; continue; } if (c === '{') d++; if (c === '}') d--; if (d < 0) return false; } return d === 0; };
+const themes = Object.keys(T.THEMES), modes = ['exam', 'solution', 'practice'];
+t('có 5 bảng màu', () => assert.strictEqual(themes.length, 5));
+for (const th of themes) for (const m of modes) t(`dựng ${th}/${m}: ngoặc cân, đủ 4 phần`, () => {
+  const d = T.buildDocument(exam, { theme: th, mode: m });
+  assert(bal(d), 'ngoặc lệch'); assert(d.startsWith('% !TEX program = xelatex'));
+  assert.strictEqual((d.match(/\\Part\{/g) || []).length, 4);
+  assert(d.includes('\\def\\ExportMode{' + m + '}'));
+  assert.strictEqual(/\\AnswerKeyBegin/.test(d.split('\\begin{document}')[1]), m === 'solution');
+});
+t('đáp án trắc nghiệm đổi đúng sang số thứ tự (B -> 2)', () => assert(T.buildDocument(exam, {}).includes('}{2}\n\\Sol{B}')));
+t('hình từ kho mẫu được chèn (SideBySide + TikZ)', () => { const d = T.buildDocument(exam, {}); assert(/\\SideBySide\{/.test(d) && d.includes('tikzpicture')); });
+t('hình tikz thô cũng được', () => {
+  const e = JSON.parse(JSON.stringify(exam)); e.parts[0].questions[1].figure = { tikz: '\\begin{tikzpicture}\\draw(0,0)--(1,1);\\end{tikzpicture}' };
+  assert(T.buildDocument(e, {}).includes('\\draw(0,0)--(1,1)'));
+});
+t('tự chọn số cột', () => { assert.strictEqual(T.autoCols(['$2\\,\\mathrm{s}$', '$3\\,\\mathrm{s}$', '$4$', '$9$']), 4); assert.strictEqual(T.autoCols(['Quãng đường đi được.', 'Tốc độ trung bình.', 'Độ dịch chuyển.', 'Thời gian.']), 2); assert.strictEqual(T.autoCols(['x'.repeat(60), 'a', 'b', 'c']), 1); });
+t('esc thoát ký tự đặc biệt của thông tin đầu đề', () => assert.strictEqual(T.esc('SỞ GD&ĐT 50% #1 a_b'), 'SỞ GD\\&ĐT 50\\% \\#1 a\\_b'));
+t('đánh số tiếp (continue) thay vì bắt đầu lại', () => { const d = T.buildDocument(exam, { numbering: 'continue' }); assert(d.includes('\\Qlab{11}')); });
+t('chỉ hiện điểm từng câu ở tự luận (mặc định)', () => { const d = T.buildDocument(exam, {}); assert(d.includes('\\Qlab{1}{1{,}5}')); assert(d.includes('\\Qlab{1}{}')); });
+console.log(n + ' tests passed');
