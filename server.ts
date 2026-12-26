@@ -2274,10 +2274,13 @@ async function startServer() {
         tenFile?: unknown;
         cheDo?: unknown;
         toiDaLanGoi?: unknown;
+        trangBatDau?: unknown;
+        modelDuPhong?: unknown;
         veLaiHinh?: unknown;
         toiDaLanHinh?: unknown;
         rateLimitPerMinute?: number;
         anhHinh?: unknown;
+        maAnhHinh?: unknown;
         trangAnh?: unknown;
         mauTuyChinh?: MauHinhLuuTru[];
       };
@@ -2306,10 +2309,12 @@ async function startServer() {
 
       updateGeminiQueueRateLimit(body?.rateLimitPerMinute);
       const abortController = createClientAbortController(res);
-      // Nhập đề gồm nhiều lượt Gemini trong một yêu cầu: mỗi lượt tối đa 70 giây (ảnh: 100 giây), không tự thử lại lâu;
+      // Nhập đề gồm nhiều lượt Gemini trong một yêu cầu: lượt chữ tối đa 70 giây và thử lại 1 lần;
       // nhapDe tự giữ bản máy đọc cho lô nào lỗi và có ngân sách thời gian tổng, nên yêu cầu luôn kết thúc.
+      // Lượt đọc ẢNH (giao diện gửi từng trang một) cho tối đa 140 giây, không tự thử lại trong yêu cầu;
+      // giao diện tự thử lại trang đó 1 lần với model nhẹ hơn (modelDuPhong).
       const aiChu = getGeminiClient(70000);
-      const aiAnh = getGeminiClient(100000);
+      const aiAnh = getGeminiClient(140000);
       const ai = aiChu;
       const goi: GoiGeminiNhieuAnh = async ({ system, user, schema, anh }) => {
         const parts: GeminiContentPart[] = [{ text: user }];
@@ -2317,7 +2322,10 @@ async function startServer() {
         return (
           (await generateJsonWithGemini(anh.length > 0 ? aiAnh : aiChu, { parts }, system, schema, {
             signal: abortController.signal,
-            maxTransientRetries: 1,
+            maxTransientRetries: anh.length > 0 ? 0 : 1,
+            // Đọc ảnh: không tự đổi model trong cùng một yêu cầu (sẽ kéo dài gấp đôi). Lần thử lại do giao diện gửi
+            // (modelDuPhong) mới dùng model nhẹ hơn, nhanh hơn.
+            ...(anh.length > 0 ? { useFallbackOnTransient: false, ...(body?.modelDuPhong === true ? { model: 'gemini-3.5-flash-lite' } : {}) } : {}),
           })) || '{}'
         );
       };
@@ -2325,10 +2333,12 @@ async function startServer() {
         {
           mon,
           text,
-          anhHinh: docAnh(body?.anhHinh, 12),
+          anhHinh: docAnh(body?.anhHinh, 30),
+          maAnhHinh: Array.isArray(body?.maAnhHinh) ? body.maAnhHinh.slice(0, 60).map((x) => x === true) : undefined,
           trangAnh: docAnh(body?.trangAnh, 24).filter((a): a is AnhNhap => !!a),
           cheDo: body?.cheDo === 'chi_ma' ? 'chi_ma' : 'tu_dong',
           toiDaLanGoi: typeof body?.toiDaLanGoi === 'number' ? body.toiDaLanGoi : undefined,
+          trangBatDau: typeof body?.trangBatDau === 'number' && body.trangBatDau >= 0 ? Math.floor(body.trangBatDau) : undefined,
           // Mặc định KHÔNG vẽ hình trong yêu cầu nhập đề: giao diện vẽ từng hình qua /api/figure-redraw (có tiến độ, Dừng, thử lại).
           veLaiHinh: body?.veLaiHinh === true,
           toiDaLanHinh: typeof body?.toiDaLanHinh === 'number' ? body.toiDaLanHinh : undefined,

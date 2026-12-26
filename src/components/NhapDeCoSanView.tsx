@@ -43,6 +43,8 @@ import {
 } from '../utils/examImportClient.ts';
 import type { CheDoNhap } from '../utils/examImport.ts';
 import { chayVeHinhTheoDanhSach, taoViecVeHinh, type KetThucVeHinh } from '../utils/figureBatchClient.ts';
+import { docAnhTungTrang, ghepKetQuaTrang, type KetThucDocTrang } from '../utils/pageImportClient.ts';
+import { quetHinhTuTrang } from '../utils/figureScan.ts';
 
 export interface NhapDeCoSanViewProps {
   mon: MonHoc;
@@ -100,6 +102,14 @@ export function NhapDeCoSanView({
   const [loiHinh, setLoiHinh] = useState<Map<number, string>>(new Map());
   const [ketThucHinh, setKetThucHinh] = useState<{ trangThai: KetThucVeHinh; xong: number; tong: number } | null>(null);
   const huyHinhRef = useRef<AbortController | null>(null);
+  // Bước 11: đề ảnh được đọc từng trang một; trang nào lỗi chỉ báo riêng trang đó, đọc nốt được
+  const [tienDoTrang, setTienDoTrang] = useState<{ da: number; tong: number } | null>(null);
+  const [loiTrang, setLoiTrang] = useState<Map<number, string>>(new Map());
+  const [ketThucTrang, setKetThucTrang] = useState<{ trangThai: KetThucDocTrang; doc: number; tong: number; trong: number } | null>(null);
+  const theoTrangRef = useRef<Map<number, PhanHoiNhapDe>>(new Map());
+  const trangCuaCauRef = useRef<number[]>([]);
+  // Bước 12: câu -> các trang PDF (ảnh trang) chứa câu, dùng làm nguồn vẽ lại hình khi Word/PDF không có ảnh hình riêng
+  const trangPdfCuaCauRef = useRef<number[][]>([]);
   const huyRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -112,6 +122,12 @@ export function NhapDeCoSanView({
     setNguon(null);
     huyDeXuatRef.current?.abort();
     huyHinhRef.current?.abort();
+    huyRef.current?.abort();
+    theoTrangRef.current = new Map();
+    trangCuaCauRef.current = [];
+    trangPdfCuaCauRef.current = [];
+    setLoiTrang(new Map());
+    setKetThucTrang(null);
     setLoiHinh(new Map());
     setKetThucHinh(null);
     setDeXuat(new Map());
@@ -132,19 +148,29 @@ export function NhapDeCoSanView({
     () => () => {
       huyDeXuatRef.current?.abort();
       huyHinhRef.current?.abort();
+      huyRef.current?.abort();
     },
     [],
   );
 
-  const anhGocCuaCau = (b: BaoCaoCauNhap | undefined): AnhNhap[] =>
-    (b?.hinhGoc ?? [])
+  const anhGocCuaCau = (b: BaoCaoCauNhap | undefined, i?: number): AnhNhap[] => {
+    const goc = (b?.hinhGoc ?? [])
       .map((h) => nguon?.anhHinh[h - 1] ?? null)
       .filter((a): a is AnhNhap => !!a)
       .slice(0, 2);
-
+    if (goc.length > 0 || i === undefined) return goc;
+    // Đề đọc từ ảnh: câu có hình thì dùng ảnh cả trang chứa câu đó
+    const t = trangCuaCauRef.current[i];
+    const a = b?.coHinh && t !== undefined ? nguon?.trangAnh[t] : undefined;
+    if (a) return [a];
+    // Word/PDF có chữ: dùng ảnh trang PDF chứa câu (quét hình)
+    const tp = trangPdfCuaCauRef.current[i];
+    if (b?.coHinh && tp?.length && nguon) return tp.map((x) => nguon.trangHinh[x]).filter((x): x is AnhNhap => !!x && !!x.data).slice(0, 2);
+    return [];
+  };
   /** Bước 10: vẽ lại hình từng hình một. Hình nào lỗi chỉ báo riêng hình đó; các hình đã vẽ được giữ nguyên. */
   const chayVeHinh = async (ds: CauHoi[], bao: BaoCaoCauNhap[]): Promise<KetThucVeHinh | null> => {
-    const viec = taoViecVeHinh(ds, bao, (i) => anhGocCuaCau(bao[i]), { mon, rateLimitPerMinute });
+    const viec = taoViecVeHinh(ds, bao, (i) => anhGocCuaCau(bao[i], i), { mon, rateLimitPerMinute });
     if (viec.length === 0) return null;
     huyHinhRef.current?.abort();
     const ac = new AbortController();
@@ -174,19 +200,32 @@ export function NhapDeCoSanView({
   };
 
   /** Việc sau khi nhập xong, làm lần lượt: vẽ hình (nếu bật) rồi đề xuất đáp án (nếu bật). Bấm Dừng thì dừng cả hai. */
-  const chayHauXuLy = async (kq: PhanHoiNhapDe) => {
+  const chayHauXuLy = async (kq: PhanHoiNhapDe, chiCauMoi?: (q: CauHoi) => boolean) => {
     if (cheDo === 'chi_ma') return;
     if (veLaiHinh) {
       const tt = await chayVeHinh(kq.questions, kq.bao);
       if (tt === 'huy' || tt === 'het_han_muc') return;
     }
-    if (tuDeXuat) await chayDeXuat(kq.questions, kq.bao, chonCauThieuDapAn(kq.questions));
+    if (tuDeXuat) {
+      const cau = chonCauThieuDapAn(kq.questions).filter((i) => !chiCauMoi || chiCauMoi(kq.questions[i]));
+      await chayDeXuat(kq.questions, kq.bao, cau);
+    }
   };
+
+  /** Câu có hình nhưng app không có ảnh nào để vẽ lại (Word: EMF/Shape; PDF không quét được). */
+  const soHinhThieuAnh = useMemo(
+    () =>
+      ketQua && nguon && nguon.loai !== 'anh'
+        ? ketQua.bao.filter((b, i) => b.coHinh && !dsCau[i]?.hinh && (b.hinhGoc?.length ?? 0) === 0 && (trangPdfCuaCauRef.current[i]?.length ?? 0) === 0).length
+        : 0,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ketQua, dsCau, nguon],
+  );
 
   const soHinhChuaVe = useMemo(
     () =>
       ketQua
-        ? ketQua.bao.filter((b, i) => (b.hinhGoc?.length ?? 0) > 0 && !dsCau[i]?.hinh && !!anhGocCuaCau(b).length).length
+        ? ketQua.bao.filter((b, i) => ((b.hinhGoc?.length ?? 0) > 0 || b.coHinh) && !dsCau[i]?.hinh && !!anhGocCuaCau(b, i).length).length
         : 0,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ketQua, dsCau, nguon],
@@ -194,7 +233,7 @@ export function NhapDeCoSanView({
 
   /** Chạy theo lô cho các câu thiếu đáp án; kết quả từng lô được ghép ngay vào câu. */
   const chayDeXuat = async (ds: CauHoi[], bao: BaoCaoCauNhap[], chiSo: number[]) => {
-    const muc = taoMucDeXuat(ds, chiSo, (i) => anhGocCuaCau(bao[i]));
+    const muc = taoMucDeXuat(ds, chiSo, (i) => anhGocCuaCau(bao[i], i));
     if (muc.length === 0) return;
     huyDeXuatRef.current?.abort();
     const ac = new AbortController();
@@ -263,6 +302,64 @@ export function NhapDeCoSanView({
 
   const doiCau = (i: number, q: CauHoi) => setDsCau((d) => d.map((x, k) => (k === i ? q : x)));
 
+  /** Bước 11: đọc đề ảnh từng trang một. Trang nào xong thì các câu của trang đó hiện ngay. */
+  const docDeAnh = async (daCo?: Map<number, PhanHoiNhapDe>) => {
+    if (!nguon) return;
+    const ac = new AbortController();
+    huyRef.current = ac;
+    setDangGui(true);
+    setLoiTrang((cu) => {
+      const n = new Map(cu);
+      for (let i = 0; i < nguon.trangAnh.length; i++) if (!daCo?.has(i)) n.delete(i);
+      return n;
+    });
+    setKetThucTrang(null);
+    setTienDoTrang({ da: 0, tong: nguon.trangAnh.length - (daCo?.size ?? 0) });
+    const idCu = new Set(dsCau.map((q) => q.id));
+    const apDung = (tatCa: ReadonlyMap<number, PhanHoiNhapDe>) => {
+      theoTrangRef.current = new Map(tatCa);
+      const g = ghepKetQuaTrang(tatCa);
+      if (!g) return null;
+      trangCuaCauRef.current = g.trangCuaCau;
+      // giữ các chỉnh sửa/đáp án AI đã có ở những câu đã đọc từ trước
+      const truoc = new Map(dsCau.map((q) => [q.id, q] as const));
+      const dsMoi = g.kq.questions.map((q) => truoc.get(q.id) ?? q);
+      setKetQua(g.kq);
+      setDsCau(dsMoi);
+      setChon(new Set(dsMoi.map((_, i) => i)));
+      setMetaChon(new Set(TRUONG_META.map((t) => t.khoa).filter((k) => !!g.kq.meta[k as keyof typeof g.kq.meta])));
+      return { ...g.kq, questions: dsMoi };
+    };
+    try {
+      const body = taoBodyNhapDe(nguon, { mon, cheDo, veLaiHinh: false, mauTuyChinh: customRecords, rateLimitPerMinute });
+      const r = await docAnhTungTrang(nguon.trangAnh, {
+        bodyCoSo: body,
+        daCo,
+        signal: ac.signal,
+        onTienDo: (da, tong) => setTienDoTrang({ da, tong }),
+        onXong: (_i, _kq, tatCa) => void apDung(tatCa),
+        onLoi: (i, tin) => setLoiTrang((cu) => new Map(cu).set(i, tin)),
+      });
+      setKetThucTrang({ trangThai: r.trangThai, doc: r.theoTrang.size, tong: nguon.trangAnh.length, trong: r.trong.size });
+      const kq = apDung(r.theoTrang);
+      if (!kq) {
+        if (r.trangThai === 'huy') setLoi('Đã dừng nhập đề.');
+        else setLoi(`Chưa đọc được trang ảnh nào. ${[...r.loi.values()][0] ?? 'Vui lòng thử lại.'}`);
+        return;
+      }
+      huyDeXuatRef.current?.abort();
+      if (r.trangThai === 'huy' || r.trangThai === 'het_han_muc' || r.trangThai === 'dung_vi_loi') return;
+      void chayHauXuLy(kq, (q) => !idCu.has(q.id));
+    } catch (e) {
+      setLoi(e instanceof Error ? e.message : 'Không nhập được đề. Vui lòng thử lại.');
+    } finally {
+      setDangGui(false);
+      setTienDoTrang(null);
+    }
+  };
+
+  const laDeAnh = !!nguon && nguon.trangAnh.length > 0 && nguon.text.replace(/\s/g, '').length < 40;
+
   const nhap = async () => {
     if (!nguon) return;
     setLoi(null);
@@ -273,14 +370,36 @@ export function NhapDeCoSanView({
     huyDeXuatRef.current?.abort();
     setLoiHinh(new Map());
     setKetThucHinh(null);
+    setLoiTrang(new Map());
+    setKetThucTrang(null);
+    theoTrangRef.current = new Map();
+    trangCuaCauRef.current = [];
+    trangPdfCuaCauRef.current = [];
+    if (laDeAnh && cheDo !== 'chi_ma') {
+      setKetQua(null);
+      setDsCau([]);
+      await docDeAnh();
+      return;
+    }
     const ac = new AbortController();
     huyRef.current = ac;
     try {
       // Hình được vẽ lại sau, từng hình một ở trình duyệt (veLaiHinh: false ở đây) để một hình chậm không làm hỏng cả đề.
-      const kq = await guiNhapDe(
+      const kq0 = await guiNhapDe(
         taoBodyNhapDe(nguon, { mon, cheDo, veLaiHinh: false, mauTuyChinh: customRecords, rateLimitPerMinute }),
         ac.signal,
       );
+      // Bước 12: câu nhắc tới hình mà tệp không có ảnh hình dùng được → gắn ảnh trang PDF chứa câu đó
+      let kq = kq0;
+      if (nguon.trangHinh.length > 0) {
+        const q = quetHinhTuTrang(kq0.questions, kq0.bao, nguon);
+        trangPdfCuaCauRef.current = q.trangCuaCau;
+        kq = {
+          ...kq0,
+          bao: q.bao,
+          canhBao: q.soCauPhatHien > 0 ? [...kq0.canhBao, `${q.soCauPhatHien} câu nhắc tới hình trong nội dung được đánh dấu có hình; app sẽ quét hình từ ảnh trang PDF để vẽ lại.`] : kq0.canhBao,
+        };
+      }
       setKetQua(kq);
       setDsCau(kq.questions);
       setChon(new Set(kq.questions.map((_, i) => i)));
@@ -362,7 +481,7 @@ export function NhapDeCoSanView({
             >
               <FileUp className="h-7 w-7 text-brand" aria-hidden />
               <span className="font-semibold text-ink">Bấm để chọn hoặc kéo tệp vào đây</span>
-              <span className="text-xs text-ink-3">Word (.docx), PDF, ảnh PNG/JPG, hoặc nhiều ảnh các trang</span>
+              <span className="text-xs text-ink-3">Word (.docx), PDF, ảnh PNG/JPG, hoặc nhiều ảnh các trang. Muốn quét hình chính xác: chọn cùng lúc Word và bản PDF của đề.</span>
               <input
                 ref={inputRef}
                 type="file"
@@ -516,6 +635,65 @@ export function NhapDeCoSanView({
               <Sparkles className="mx-auto mb-2 h-6 w-6 text-brand" aria-hidden />
               Kết quả sẽ hiện ở đây: từng câu đã chép, mức tin cậy, đáp án và hình. Thầy cô soát rồi bấm “Thêm vào danh sách”.
             </div>
+          )}
+
+          {(tienDoTrang || ketThucTrang) && (
+            <section
+              aria-label="Đọc ảnh từng trang"
+              data-testid="doc-trang-panel"
+              className="space-y-2 rounded-xl border border-blue-200 bg-brand-soft px-4 py-3 text-sm text-ink"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <ScanText className="h-4 w-4 shrink-0 text-brand" aria-hidden />
+                <b>Trang ảnh</b>
+                {tienDoTrang && (
+                  <span role="status" data-testid="doc-trang-tien-do" className="flex items-center gap-1.5 text-ink-2">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Đang đọc trang {Math.min(tienDoTrang.da + 1, tienDoTrang.tong)}/{tienDoTrang.tong}. Trang nào xong thì các câu hiện ngay bên dưới.
+                  </span>
+                )}
+                <span className="grow" />
+                {!tienDoTrang && ketThucTrang && ketThucTrang.doc + ketThucTrang.trong < ketThucTrang.tong && nguon && (
+                  <button
+                    type="button"
+                    className="btn-primary h-9 px-3 text-sm"
+                    data-testid="doc-trang-doc-not"
+                    disabled={dangGui}
+                    onClick={() => void docDeAnh(new Map(theoTrangRef.current))}
+                  >
+                    <ScanText className="h-4 w-4" aria-hidden /> Đọc nốt các trang còn thiếu
+                  </button>
+                )}
+              </div>
+              {!tienDoTrang && ketThucTrang && (
+                <p data-testid="doc-trang-tom-tat" className="text-xs text-ink-2">
+                  {ketThucTrang.trangThai === 'huy'
+                    ? `Đã dừng. Đã đọc ${ketThucTrang.doc}/${ketThucTrang.tong} trang, các câu đã đọc vẫn được giữ.`
+                    : ketThucTrang.trangThai === 'het_han_muc'
+                      ? `Gemini đã hết hạn mức trong ngày. Đã đọc ${ketThucTrang.doc}/${ketThucTrang.tong} trang; phần còn lại đọc nốt vào ngày mai.`
+                      : ketThucTrang.trangThai === 'dung_vi_loi'
+                        ? `Gemini đang bận nên app tạm dừng. Đã đọc ${ketThucTrang.doc}/${ketThucTrang.tong} trang; chờ một lúc rồi bấm “Đọc nốt”.`
+                        : `Đã đọc ${ketThucTrang.doc}/${ketThucTrang.tong} trang${ketThucTrang.trong ? `, ${ketThucTrang.trong} trang không có câu hỏi` : ''}.`}
+                </p>
+              )}
+              {!tienDoTrang && loiTrang.size > 0 && (
+                <ul data-testid="doc-trang-loi" className="space-y-0.5 text-xs text-warn-ink">
+                  {[...loiTrang.entries()].slice(0, 10).map(([i, tin]) => (
+                    <li key={i}>
+                      • Trang {i + 1}: {tin}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {ketQua && soHinhThieuAnh > 0 && !dangVeHinh && (
+            <p data-testid="thieu-anh-hinh" role="note" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <b>{soHinhThieuAnh} câu có hình nhưng app chưa lấy được ảnh hình.</b>{' '}
+              {nguon?.loai === 'word'
+                ? 'Hình trong Word này là dạng EMF/WMF hoặc vẽ bằng công cụ Shape nên không đọc được. Hãy bấm chọn tệp lại và chọn CÙNG LÚC tệp Word và bản PDF của đề (Word: Tệp → Lưu thành PDF) để app quét hình từ ảnh trang, hoặc dùng “Nạp hình” ở từng câu.'
+                : 'Hãy dùng “Nạp hình” ở từng câu, hoặc tải lại bản PDF xuất từ Word.'}
+            </p>
           )}
 
           {ketQua && (

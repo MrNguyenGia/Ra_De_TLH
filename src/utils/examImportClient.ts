@@ -7,6 +7,7 @@ import { docTepDocx } from './docxExtract.ts';
 import { xacDinhLoaiTep, xuLyTepTaiLieu } from './documentExtract.ts';
 import type { AnhNhap, CachXuLy, CheDoNhap, MetaTuDe } from './examImport.ts';
 import { hinhTuMaTikZ } from './figureRedraw.ts';
+import { docTrangPdf } from './pdfPageImages.ts';
 
 export const TOI_DA_TEP_ANH = 12;
 export const TOI_DA_BYTE_TEP = 40 * 1024 * 1024;
@@ -21,6 +22,9 @@ export interface NguonDeNhap {
   canhBao: string[];
   /** Ảnh để hiển thị xem trước (data URL) theo chỉ số hình gốc, bắt đầu từ 1 → phần tử 0. */
   xemTruocHinh: Array<string | null>;
+  /** Bước 12: chữ từng trang PDF và ảnh từng trang (cùng thứ tự) để quét hình khi Word/PDF không có ảnh hình dùng được. */
+  trangVanBan: string[];
+  trangHinh: AnhNhap[];
 }
 
 export class LoiNhapDe extends Error {}
@@ -39,8 +43,26 @@ export async function docNguonDe(files: File[]): Promise<NguonDeNhap> {
   if (loai.some((l) => l === null)) {
     throw new LoiNhapDe('Chỉ nhận Word (.docx), PDF, ảnh (PNG/JPG/WebP) hoặc văn bản (.txt).');
   }
+  // Word + PDF của cùng một đề: chữ lấy từ Word (chính xác), hình quét từ ảnh trang của PDF
+  if (files.length === 2 && loai.includes('word') && loai.includes('pdf')) {
+    const fw = files[loai.indexOf('word')];
+    const fp = files[loai.indexOf('pdf')];
+    const kw = await docNguonDe([fw]);
+    const canhBao = [...kw.canhBao];
+    try {
+      const q = await docTrangPdf(await fp.arrayBuffer());
+      if (q.trangVanBan.join('').replace(/\s/g, '').length < 100) canhBao.push(`PDF "${ngan(fp.name)}" không có chữ nên chưa quét được hình; hãy xuất PDF từ Word (Lưu thành PDF).`);
+      else {
+        canhBao.push(`Đã quét ${q.trangHinh.length} trang của PDF "${ngan(fp.name)}" để tìm hình.${q.biCat ? ` PDF có ${q.tongTrang} trang, chỉ quét ${q.trangHinh.length} trang đầu.` : ''}`);
+        return { ...kw, canhBao, trangVanBan: q.trangVanBan, trangHinh: q.trangHinh };
+      }
+    } catch (e) {
+      canhBao.push(`Không quét được PDF "${ngan(fp.name)}": ${e instanceof Error ? e.message : 'lỗi không rõ'}.`);
+    }
+    return { ...kw, canhBao };
+  }
   if (files.length > 1) {
-    if (loai.some((l) => l !== 'anh')) throw new LoiNhapDe('Tải nhiều tệp cùng lúc chỉ dành cho ảnh chụp các trang của một đề. Với Word/PDF hãy tải từng tệp.');
+    if (loai.some((l) => l !== 'anh')) throw new LoiNhapDe('Tải nhiều tệp cùng lúc chỉ dành cho ảnh chụp các trang của một đề. Riêng một tệp Word kèm bản PDF của chính đề đó thì tải cùng lúc được (để quét hình). Với các trường hợp khác hãy tải từng tệp.');
     if (files.length > TOI_DA_TEP_ANH) throw new LoiNhapDe(`Tối đa ${TOI_DA_TEP_ANH} ảnh cho một đề.`);
     const trang: AnhNhap[] = [];
     for (const f of [...files].sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }))) {
@@ -50,7 +72,7 @@ export async function docNguonDe(files: File[]): Promise<NguonDeNhap> {
     return {
       tenFile: `${files.length} ảnh`, loai: 'anh', text: '', anhHinh: [], trangAnh: trang,
       canhBao: ['Các ảnh được đọc theo thứ tự tên tệp. Hãy đặt tên 1, 2, 3... để đúng thứ tự trang.'],
-      xemTruocHinh: [],
+      xemTruocHinh: [], trangVanBan: [], trangHinh: [],
     };
   }
 
@@ -66,26 +88,38 @@ export async function docNguonDe(files: File[]): Promise<NguonDeNhap> {
       anhHinh[a.stt - 1] = { mimeType: a.mimeType, data: a.data };
       xem[a.stt - 1] = `data:${a.mimeType};base64,${a.data}`;
     }
-    return { tenFile: f.name, loai: 'word', text: k.text, anhHinh, trangAnh: [], canhBao: k.canhBao, xemTruocHinh: xem };
+    return { tenFile: f.name, loai: 'word', text: k.text, anhHinh, trangAnh: [], canhBao: k.canhBao, xemTruocHinh: xem, trangVanBan: [], trangHinh: [] };
   }
   const n = await xuLyTepTaiLieu(f);
   if (l === 'anh') {
-    return { tenFile: f.name, loai: 'anh', text: '', anhHinh: [], trangAnh: n.base64Data ? [{ mimeType: n.mimeType, data: n.base64Data }] : [], canhBao: [], xemTruocHinh: [] };
+    return { tenFile: f.name, loai: 'anh', text: '', anhHinh: [], trangAnh: n.base64Data ? [{ mimeType: n.mimeType, data: n.base64Data }] : [], canhBao: [], xemTruocHinh: [], trangVanBan: [], trangHinh: [] };
   }
   if (l === 'pdf') {
-    const text = (n.extractedText ?? '').trim();
+    // Bỏ nhãn "[Trang n]" do bộ đọc PDF chèn, tránh lọt vào phương án của câu cuối trang
+    const text = (n.extractedText ?? '').replace(/^\s*\[Trang \d+\]\s*$/gm, '').trim();
     const scan = (n.scanPages ?? []).map((p) => ({ mimeType: p.mimeType, data: p.data }));
     const canhBao: string[] = [];
     if (text.replace(/\s/g, '').length >= 200) {
       if (scan.length) canhBao.push(`PDF có ${scan.length} trang là ảnh (không có chữ) nên chưa được đọc. Nếu các trang đó có câu hỏi, hãy chụp/xuất riêng rồi nhập thêm.`);
-      canhBao.push('PDF thường làm mất công thức (phân số, căn, chỉ số). Nếu có bản Word (.docx), nhập bằng Word sẽ chính xác hơn.');
-      return { tenFile: f.name, loai: 'pdf', text, anhHinh: [], trangAnh: [], canhBao, xemTruocHinh: [] };
+      canhBao.push('PDF thường làm mất công thức (phân số, căn, chỉ số). Nếu có bản Word (.docx), nhập bằng Word sẽ chính xác hơn (có thể tải Word kèm PDF cùng lúc để quét hình).');
+      // Bước 12: PDF có chữ không có ảnh hình riêng → quét ảnh từng trang để tìm hình của các câu
+      let trangVanBan: string[] = [];
+      let trangHinh: AnhNhap[] = [];
+      try {
+        const q = await docTrangPdf(await f.arrayBuffer());
+        trangVanBan = q.trangVanBan;
+        trangHinh = q.trangHinh;
+        if (q.biCat) canhBao.push(`PDF có ${q.tongTrang} trang; chỉ quét hình ở ${q.trangHinh.length} trang đầu.`);
+      } catch (e) {
+        canhBao.push(`Không quét được ảnh các trang PDF để tìm hình (${e instanceof Error ? e.message : 'lỗi không rõ'}); dùng "Nạp hình" ở từng câu.`);
+      }
+      return { tenFile: f.name, loai: 'pdf', text, anhHinh: [], trangAnh: [], canhBao, xemTruocHinh: [], trangVanBan, trangHinh };
     }
     if (scan.length === 0) throw new LoiNhapDe(`Không đọc được nội dung của "${ngan(f.name)}".`);
-    return { tenFile: f.name, loai: 'pdf', text: '', anhHinh: [], trangAnh: scan, canhBao: ['PDF là bản scan: AI sẽ đọc từ ảnh các trang nên cần soát lại từng câu.'], xemTruocHinh: [] };
+    return { tenFile: f.name, loai: 'pdf', text: '', anhHinh: [], trangAnh: scan, canhBao: ['PDF là bản scan: AI sẽ đọc từ ảnh các trang nên cần soát lại từng câu.'], xemTruocHinh: [], trangVanBan: [], trangHinh: [] };
   }
   const text = (n.extractedText ?? '').trim();
-  return { tenFile: f.name, loai: 'van_ban', text, anhHinh: [], trangAnh: [], canhBao: [], xemTruocHinh: [] };
+  return { tenFile: f.name, loai: 'van_ban', text, anhHinh: [], trangAnh: [], canhBao: [], xemTruocHinh: [], trangVanBan: [], trangHinh: [] };
 }
 
 // ---------- gửi lên máy chủ ----------
@@ -122,7 +156,9 @@ export function taoBodyNhapDe(
     tenFile: nguon.tenFile,
     cheDo: opts.cheDo,
     veLaiHinh: opts.veLaiHinh,
-    anhHinh: nguon.anhHinh,
+    // Vẽ hình ở trình duyệt (từng hình một) thì không cần gửi cả chục ảnh hình lên: chỉ gửi chỉ báo ảnh nào dùng được,
+    // tránh yêu cầu quá nặng (giới hạn 30 MB) làm lỗi cả lần nhập.
+    ...(opts.veLaiHinh ? { anhHinh: nguon.anhHinh } : { maAnhHinh: nguon.anhHinh.map((a) => !!a) }),
     trangAnh: nguon.trangAnh,
     mauTuyChinh: opts.mauTuyChinh,
     rateLimitPerMinute: opts.rateLimitPerMinute,

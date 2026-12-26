@@ -55,6 +55,7 @@ export const TOI_DA_KY_TU_NGUON = 4000;
 
 export function chuanHoaVanBanDe(t: string): string {
   return String(t ?? '')
+    .normalize('NFC')
     .replace(/\r\n?/g, '\n')
     .replace(/\u00a0/g, ' ')
     .replace(/[\u200b\u200c\u200d\ufeff]/g, '')
@@ -66,10 +67,21 @@ export function chuanHoaVanBanDe(t: string): string {
 
 export function suyRaDangTuTieuDe(s: string): DangCauHoi | null {
   const t = s.toLowerCase();
-  if (/đúng\s*[\/\-–]?\s*sai|đúng hoặc sai|đ\s*\/\s*s\b/.test(t)) return 'dung_sai';
-  if (/trả lời ngắn|điền (đáp )?số|điền khuyết/.test(t)) return 'tra_loi_ngan';
-  if (/tự luận/.test(t)) return 'tu_luan';
-  if (/trắc nghiệm|nhiều (phương án|lựa chọn)|chọn (một )?(đáp án|phương án)/.test(t)) return 'nhieu_lua_chon';
+  const kq = (x: string): DangCauHoi | null => {
+    if (/đúng\s*[\/\-–]?\s*sai|đúng hoặc sai|đ\s*\/\s*s\b/.test(x)) return 'dung_sai';
+    if (/trả lời ngắn|điền (đáp )?số|điền khuyết/.test(x)) return 'tra_loi_ngan';
+    if (/tự luận/.test(x)) return 'tu_luan';
+    if (/trắc nghiệm|nhiều (phương án|lựa chọn)|chọn (một )?(đáp án|phương án)/.test(x)) return 'nhieu_lua_chon';
+    return null;
+  };
+  const a = kq(t);
+  if (a) return a;
+  // PDF cũ có thể làm chữ bị tách ("tr ắc nghi ệm"): thử lại sau khi bỏ hết dấu cách
+  const g = t.replace(/\s+/g, '');
+  if (/đúng[\/\-–]?sai|đúnghoặcsai/.test(g)) return 'dung_sai';
+  if (/trảlờingắn|điền(đáp)?số|điềnkhuyết/.test(g)) return 'tra_loi_ngan';
+  if (/tựluận/.test(g)) return 'tu_luan';
+  if (/trắcnghiệm|nhiều(phươngán|lựachọn)|chọn(một)?(đápán|phươngán)/.test(g)) return 'nhieu_lua_chon';
   return null;
 }
 
@@ -350,6 +362,11 @@ export function tachLoiGiaiChiTiet(text: string): Map<number, { chon?: string; l
 
 const RE_CAU = /^\s*(?:\*\*)?(Câu|CÂU|Bài|BÀI|Question)\s*(\d{1,3})\s*(?:\*\*)?\s*[.:)\]]?\s*(.*)$/;
 const RE_PHAN = /^\s*(?:PHẦN|Phần)\s+(?:[IV]+|\d)\b/;
+// Tiêu đề phần khi chữ bị tách bởi dấu cách thừa: "PH ẦN II." / "Ph ần 2:"
+const RE_PHAN_RONG = /^\s*(?:P\s*H\s*Ầ\s*N|P\s*h\s*ầ\s*n)\s*(?:[IV]+|\d)\s*[.:)]/;
+function laTieuDePhan(l: string): boolean {
+  return RE_PHAN.test(l) || RE_PHAN_RONG.test(l);
+}
 const RE_PHAN_LA_MA = /^\s*(?:I{1,3}|IV)\s*[.)]\s+[A-ZÀ-Ỹ]/;
 const RE_KHOA_DAP_AN = /^\s*(?:[IVX]+[.)]\s*)?(?:BẢNG\s+)?(?:ĐÁP\s*ÁN|HƯỚNG\s*DẪN\s*(?:CHẤM|GIẢI)|LỜI\s*GIẢI|ĐÁP\s*ÁN\s*VÀ\s*(?:LỜI\s*GIẢI|HƯỚNG\s*DẪN))\b/i;
 // Dòng tiêu đề khu đáp án: chỉ có từ khóa (không kèm nội dung sau dấu hai chấm).
@@ -364,16 +381,45 @@ function dongLaKhoaDapAn(l: string): boolean {
 const RE_HET = /^\s*[-–—\s]*HẾT[-–—\s]*$/i;
 
 function dongLaPhan(l: string): DangCauHoi | null {
-  if (l.length > 200 || RE_CAU.test(l)) return null;
-  if (!(RE_PHAN.test(l) || RE_PHAN_LA_MA.test(l))) return null;
+  if (l.length > 320 || RE_CAU.test(l)) return null;
+  if (!(laTieuDePhan(l) || RE_PHAN_LA_MA.test(l))) return null;
   return suyRaDangTuTieuDe(l);
 }
 
 const NHAC_HINH = /\b(hình\s*(vẽ|bên|dưới|sau|trên)|đồ\s*thị|sơ\s*đồ|bảng\s*(biến\s*thiên|số\s*liệu)|như\s*hình|trong\s*hình|hình\s*\d)/i;
 
+
+// ---------- làm sạch dòng đề (PDF) ----------
+
+// Mã đề / số trang in ở đầu-cuối mỗi trang hay bị dính vào giữa câu: "B. Hình vẽ 4. Mã đề thi HK1A C. ..."
+const RE_MA_DE_TRONG_CAU = /\s*(?:[-–—|]\s*)?M[ãa]\s*đề(?:\s*thi)?\s*[:.]?\s*(?=[A-Z0-9]*\d)[A-Z0-9]{2,6}\b/g;
+const RE_SO_TRANG = /\s*(?:[-–—|]\s*)?(?:Trang|Page)\s*\d{1,3}\s*(?:\/|of)\s*\d{1,3}\b/gi;
+const RE_TIEU_DE_PHAN_GIUA_DONG = /^(.*?\S)\s+((?:PHẦN|Phần|P\s*H\s*Ầ\s*N|P\s*h\s*ầ\s*n)\s*(?:I{1,3}|IV|\d)\s*[.:].*)$/;
+// Nhãn hình đứng riêng một dòng ("Hình 1", "Hình vẽ 2.") là chú thích của hình, không thuộc đề bài
+const RE_NHAN_HINH_RIENG = /^\s*(?:Hình(?:\s*vẽ)?|Hinh)\s*\d{1,2}\s*[.:]?\s*$/i;
+
+export function lamSachDongDe(dong: string[], tuDong: number): string[] {
+  const ra: string[] = [];
+  dong.forEach((raw, i) => {
+    if (i < tuDong) { ra.push(raw); return; }
+    let l = raw.replace(RE_MA_DE_TRONG_CAU, ' ').replace(RE_SO_TRANG, ' ').replace(/[ ]{2,}/g, ' ').trim();
+    if (!l) return;
+    // tiêu đề phần bị dính cuối dòng trước đó: tách thành dòng riêng
+    const m = RE_TIEU_DE_PHAN_GIUA_DONG.exec(l);
+    if (m && !RE_CAU.test(l) && suyRaDangTuTieuDe(m[2])) {
+      ra.push(m[1]);
+      l = m[2];
+    }
+    ra.push(l);
+  });
+  return ra;
+}
+
 export function tachDe(textGoc: string): KetQuaTach {
   const text = chuanHoaVanBanDe(textGoc);
-  const dong = text.split('\n');
+  const dongTho = text.split('\n');
+  const dongDauTien = dongTho.findIndex((l) => RE_CAU.test(l));
+  const dong = lamSachDongDe(dongTho, dongDauTien < 0 ? dongTho.length : dongDauTien);
   const canhBao: string[] = [];
 
   // 1. tìm điểm bắt đầu khu đáp án
@@ -407,7 +453,7 @@ export function tachDe(textGoc: string): KetQuaTach {
       hien = null;
       continue;
     }
-    if (RE_PHAN.test(l) && l.length < 200) {
+    if (laTieuDePhan(l) && l.length < 320) {
       // tiêu đề phần không nhận ra dạng: giữ dạng cũ nhưng không gộp vào câu trước
       hien = null;
       continue;
@@ -446,7 +492,11 @@ export function tachDe(textGoc: string): KetQuaTach {
   // 5. dựng từng câu
   const cau: CauTho[] = khoi.map((k) => {
     const ghiChu: string[] = [];
-    let than = k.dong.join('\n').trim();
+    // nhãn hình đứng riêng ("Hình 1") nằm trước các phương án: bỏ khỏi đề bài, nhớ là câu có hình
+    const idxPhuongAn = k.dong.findIndex((l, i) => i > 0 && /^\s*\*?[A-Da-d]\s*[.)]/.test(l));
+    const dongDeBai = k.dong.filter((l, i) => !(RE_NHAN_HINH_RIENG.test(l) && (idxPhuongAn < 0 || i < idxPhuongAn)));
+    const soNhanHinh = k.dong.length - dongDeBai.length;
+    let than = dongDeBai.join('\n').trim();
     const nguon = (k.nhan + '\n' + k.dong.slice(1).join('\n')).replace(/⟦ĐÚNG⟧/g, '').slice(0, TOI_DA_KY_TU_NGUON);
     const mucDo = mucDoTuNhan(k.nhan) ?? mucDoTuNhan(than);
     const diem = diemTuNhan(than);
@@ -549,7 +599,8 @@ export function tachDe(textGoc: string): KetQuaTach {
       doTinCay -= 0.4;
       ghiChu.push('Phần đề bài rất ngắn hoặc trống.');
     }
-    const nghiCoHinh = hinhSo.length === 0 && NHAC_HINH.test(than);
+    const phuongAnLaHinh = phuongAn.length >= 2 && phuongAn.every((p) => /^Hình(?:\s*vẽ)?\s*\d{1,2}\s*[.:]?$/i.test(p.replace(/^[a-d]\)\s*/, '').trim()));
+    const nghiCoHinh = hinhSo.length === 0 && (NHAC_HINH.test(than) || soNhanHinh > 0 || phuongAnLaHinh);
     if (nghiCoHinh) ghiChu.push('Đề bài nhắc tới hình/đồ thị nhưng không thấy hình đính kèm.');
 
     return {

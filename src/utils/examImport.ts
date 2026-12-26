@@ -33,11 +33,18 @@ export interface YeuCauNhapDe {
   text: string;
   /** Ảnh nhúng trong Word, thứ tự khớp với ⟦HÌNH k⟧ (k bắt đầu từ 1). */
   anhHinh?: Array<AnhNhap | null>;
+  /**
+   * Chỉ báo ảnh hình nào của Word dùng được (true/false theo chỉ số). Giao diện không gửi cả ảnh lên khi vẽ hình ở trình duyệt;
+   * khi có mảng này thì nó thay cho việc kiểm tra anhHinh.
+   */
+  maAnhHinh?: boolean[];
   /** Ảnh chụp/trang scan của đề (dùng khi không có chữ). */
   trangAnh?: AnhNhap[];
   cheDo?: CheDoNhap;
   /** Tối đa số lượt gọi Gemini cho một lần nhập. */
   toiDaLanGoi?: number;
+  /** Số thứ tự (từ 0) của trang đầu tiên trong `trangAnh` so với cả đề, khi giao diện gửi từng trang một. */
+  trangBatDau?: number;
   /** Nhờ AI vẽ lại hình thành TikZ (mặc định true). */
   veLaiHinh?: boolean;
   /** Tối đa số lượt Gemini dành riêng cho vẽ lại hình (mỗi lần sửa lỗi mã cũng tính một lượt). */
@@ -500,8 +507,8 @@ export async function nhapDe(req: YeuCauNhapDe, goi: GoiGeminiNhieuAnh, tenFile?
     canhBao.push(`Đề có ${cauTho.length} câu; chỉ nhập ${TOI_DA_CAU_MOI_DE} câu đầu. Hãy tách đề thành nhiều tệp.`);
     cauTho = cauTho.slice(0, TOI_DA_CAU_MOI_DE);
   }
-  const soAnh = req.anhHinh?.length ?? 0;
-  const coAnhHinh = (h: number) => h >= 1 && h <= soAnh && !!req.anhHinh?.[h - 1];
+  const soAnh = req.maAnhHinh?.length ?? req.anhHinh?.length ?? 0;
+  const coAnhHinh = (h: number) => h >= 1 && h <= soAnh && (req.maAnhHinh ? !!req.maAnhHinh[h - 1] : !!req.anhHinh?.[h - 1]);
 
   const lyDo = (c: CauTho): Array<'tach' | 'toan'> => {
     const ly: Array<'tach' | 'toan'> = [];
@@ -730,7 +737,7 @@ async function nhapTuAnh(req: YeuCauNhapDe, goi: GoiGeminiNhieuAnh, tenFile?: st
     soLanGoi++;
     let raw: string;
     try {
-      raw = await goi({ system: QUY_TAC_CHEP, user: xayPromptTuAnh(lo.length, i), schema: SCHEMA_TU_ANH, anh: lo, lanThu: soLanGoi });
+      raw = await goi({ system: QUY_TAC_CHEP, user: xayPromptTuAnh(lo.length, (req.trangBatDau ?? 0) + i), schema: SCHEMA_TU_ANH, anh: lo, lanThu: soLanGoi });
     } catch (e) {
       // Đã đọc được vài trang thì giữ phần đã đọc, báo rõ trang nào chưa đọc; lỗi ngay lô đầu thì báo lỗi như cũ.
       if (laLoiHuy(e) || gom.size === 0) throw e;

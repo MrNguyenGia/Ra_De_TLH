@@ -1,4 +1,4 @@
-import knttVatLiRaw from '../data/kntt-vat-li.json';
+import knttVatLiRaw from '../data/kntt-vat-li.json' with { type: 'json' };
 import type { ChuDeTaiLieu, LopHoc, MonHoc } from '../types/exam.ts';
 
 export interface CatalogLesson {

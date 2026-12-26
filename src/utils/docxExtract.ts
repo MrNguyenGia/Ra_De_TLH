@@ -358,6 +358,22 @@ export function docxXmlSangVanBan(vao: DauVaoDocx): KetQuaDocx {
     return loai === 'hinh' ? `⟦HÌNH ${stt}⟧` : `⟦CÔNG THỨC ẢNH ${stt}⟧`;
   };
 
+  /** Hình vẽ bằng công cụ Shape/Canvas/Nhóm của Word: không có tệp ảnh, nhưng vẫn là một hình trong đề. */
+  let soHinhShape = 0;
+  const themHinhShape = (): string => {
+    const stt = hinh.length + 1;
+    hinh.push({ stt, rId: '', duongDan: undefined, loai: 'hinh' });
+    soHinhShape++;
+    return `⟦HÌNH ${stt}⟧`;
+  };
+  const laHinhVeBangShape = (nut: XNode): boolean => {
+    if (timKiem(nut, (n) => n.name === 'wpg:wgp' || n.name === 'wpc:wpc' || n.name === 'v:group')) return true;
+    const coHinhDon = timKiem(nut, (n) => /^(wps:wsp|v:shape|v:line|v:oval|v:rect|v:roundrect|v:polyline|v:curve|v:arc)$/.test(n.name));
+    if (!coHinhDon) return false;
+    // khung chữ (text box) bọc cả câu hỏi không phải là hình
+    return !timKiem(nut, (n) => n.name === 'w:txbxContent' || n.name === 'v:textbox');
+  };
+
   function nhanDanhSo(p: XNode): string {
     const numPr = timCon(timCon(p, 'w:pPr'), 'w:numPr');
     if (!numPr) return '';
@@ -406,6 +422,7 @@ export function docxXmlSangVanBan(vao: DauVaoDocx): KetQuaDocx {
           const blip = timKiem(c, (n) => n.name === 'a:blip' && !!n.attrs['r:embed']) ?? timKiem(c, (n) => n.name === 'v:imagedata' && !!n.attrs['r:id']);
           const rid = blip?.attrs['r:embed'] ?? blip?.attrs['r:id'];
           if (rid) s += ' ' + themHinh(rid, 'hinh') + ' ';
+          else if (laHinhVeBangShape(c)) s += ' ' + themHinhShape() + ' ';
           break;
         }
         case 'w:object': {
@@ -509,6 +526,11 @@ export function docxXmlSangVanBan(vao: DauVaoDocx): KetQuaDocx {
       `Có ${soCongThucAnh} công thức MathType dạng ảnh. App không đọc được loại này từ Word; hãy lưu tệp thành PDF hoặc chụp ảnh trang để Gemini đọc công thức.`,
     );
   }
+  if (soHinhShape > 0) {
+    canhBao.push(
+      `Có ${soHinhShape} hình vẽ bằng công cụ Shape/Canvas của Word (không có tệp ảnh). Hãy tải kèm bản PDF của đề (Word: Lưu thành PDF) để app quét hình từ ảnh trang.`,
+    );
+  }
   const text = dong
     .join('\n')
     .replace(/[ \t]+\n/g, '\n')
@@ -541,7 +563,7 @@ export interface KetQuaTepDocx extends KetQuaDocx {
 }
 
 const MIME_ANH: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
-export const TOI_DA_ANH_DOCX = 12;
+export const TOI_DA_ANH_DOCX = 30;
 export const TOI_DA_BYTE_ANH_DOCX = 4_000_000;
 
 export async function docTepDocx(buf: ArrayBuffer | Uint8Array): Promise<KetQuaTepDocx> {
@@ -582,6 +604,6 @@ export async function docTepDocx(buf: ArrayBuffer | Uint8Array): Promise<KetQuaT
     anh.push({ stt: h.stt, ten: h.duongDan.split('/').pop() ?? `hinh${h.stt}`, mimeType: mime, data });
   }
   const canhBao = [...kq.canhBao];
-  if (boQua > 0) canhBao.push(`${boQua} hình trong Word không đính kèm được (định dạng EMF/WMF, quá lớn hoặc quá nhiều). Vị trí hình vẫn được đánh dấu trong đề.`);
+  if (boQua > 0) canhBao.push(`${boQua} hình trong Word không đính kèm được (định dạng EMF/WMF, quá lớn hoặc quá nhiều). Vị trí hình vẫn được đánh dấu trong đề; hãy tải kèm bản PDF của đề để app quét hình từ ảnh trang.`);
   return { ...kq, anh, canhBao };
 }

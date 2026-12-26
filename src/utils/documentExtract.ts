@@ -4,6 +4,7 @@ import type {
   NguonTaiLieu,
   ScanPageImage,
 } from '../types/exam.ts';
+import { ghepChuPdf } from './pdfText.ts';
 
 export const MAX_IMAGE_LONG_EDGE = 1600;
 export const JPEG_COMPRESSION_QUALITY = 0.8;
@@ -171,20 +172,7 @@ export function xacDinhLoaiTep(fileName: string, mimeType: string): LoaiNguonTai
 }
 
 function joinPdfTextContent(items: Array<Record<string, unknown>>): string {
-  let out = '';
-  for (const item of items) {
-    const str = typeof item.str === 'string' ? item.str : '';
-    const hasEOL = Boolean(item.hasEOL);
-    if (str) {
-      out += str;
-    }
-    out += hasEOL ? '\n' : ' ';
-  }
-  return out
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
+  return ghepChuPdf(items);
 }
 
 async function extractPdfClientSide(

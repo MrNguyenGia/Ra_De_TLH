@@ -19,14 +19,16 @@ export interface ViecVeHinh {
 /** Các câu có ảnh hình gốc mà chưa có hình vẽ. */
 export function taoViecVeHinh(
   ds: ReadonlyArray<CauHoi>,
-  bao: ReadonlyArray<Pick<BaoCaoCauNhap, 'hinhGoc'> | undefined>,
+  bao: ReadonlyArray<Partial<Pick<BaoCaoCauNhap, 'hinhGoc' | 'coHinh' | 'so'>> | undefined>,
   anhCuaCau: (chiSo: number) => AnhNhap[],
   tuyChon: { mon: MonHoc; rateLimitPerMinute?: number },
 ): ViecVeHinh[] {
   const viec: ViecVeHinh[] = [];
   ds.forEach((q, i) => {
     if (q.hinh) return;
-    if (!(bao[i]?.hinhGoc?.length ?? 0)) return;
+    const coHinhGoc = (bao[i]?.hinhGoc?.length ?? 0) > 0;
+    // Đề đọc từ ảnh không có ảnh hình riêng: dùng ảnh cả trang đề, nên chỉ cần câu được đánh dấu có hình.
+    if (!coHinhGoc && !bao[i]?.coHinh) return;
     const anh = anhCuaCau(i).slice(0, TOI_DA_ANH_MOI_HINH);
     if (anh.length === 0) return;
     viec.push({
@@ -36,6 +38,7 @@ export function taoViecVeHinh(
         anh,
         noiDungCau: q.noiDung,
         phuongAn: q.phuongAn,
+        ...(!coHinhGoc ? { goiY: `Vẽ hình của câu số ${bao[i]?.so ?? i + 1} (hình nằm trong ảnh trang đề).` } : {}),
         rateLimitPerMinute: tuyChon.rateLimitPerMinute,
       },
     });
