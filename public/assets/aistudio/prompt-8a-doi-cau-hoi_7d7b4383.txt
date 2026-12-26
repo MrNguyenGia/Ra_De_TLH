@@ -1,0 +1,733 @@
+PROMPT BƯỚC 8A: ĐỔI CÂU HỎI (chọn chủ đề, bài học, dạng câu)
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build)
+
+BỐI CẢNH: THÊM NÚT "ĐỔI CÂU HỎI" (BƯỚC 8A)
+Trên thẻ mỗi câu hỏi có thêm nút "Đổi câu hỏi". Bấm vào, hiện bảng cho thầy cô chọn: bài học / chủ đề (danh sách theo chương SGK Vật lí 10-12; các môn/lớp khác dùng chủ đề gợi ý hoặc tự gõ; chế độ "Theo tài liệu" dùng chủ đề đã trích ở Bước 2), dạng câu hỏi (Nhiều lựa chọn, Đúng/Sai, Trả lời ngắn, Tự luận), mức độ và gợi ý thêm. AI soạn MỘT câu mới, hiện bản xem trước; chỉ khi bấm "Dùng câu mới" thì câu cũ mới bị thay (giữ nguyên số thứ tự/id). Không cần sửa máy chủ: dùng lại /api/generate-questions và /api/doc-generate-questions.
+Điều kiện: đã có app với tab "Soạn câu hỏi" và "Theo tài liệu & ma trận".
+
+QUY TẮC KHI TẠO FILE / SỬA FILE TỪ PROMPT NÀY
+- File mới: tạo đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu). Không sửa, không "tối ưu", không đổi tên hàm hay tên data-testid.
+- Sửa file có sẵn: chỉ làm đúng các chỗ sửa được nêu. Mỗi chỗ có dòng "TÌM" (đoạn có sẵn để định vị) và đoạn "MÃ MỚI" (chép nguyên văn, giữa <<<MÃ MỚI và >>>HẾT MÃ MỚI). Không đổi gì khác trong file đó.
+- Không cài thêm thư viện. Không đổi file nào khác ngoài các file được nêu.
+- Dữ liệu đề của thầy cô nằm trong trình duyệt; không ghi nội dung câu hỏi hay khóa API vào nhật ký.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 8A
+----------------------------------------------------------------------------------------------------
+PHẦN 1. Tạo 3 file mới (nếu đã có thì ghi đè):
+
+===== FILE: src/utils/swapQuestion.ts =====
+// "Đổi câu hỏi": thay một câu bằng câu mới do thầy cô chọn chủ đề/bài học, dạng câu và mức độ.
+// Module thuần (không gọi mạng): dựng danh sách lựa chọn, cấu hình gửi máy chủ, ghép câu mới vào chỗ câu cũ.
+
+import type {
+  CauHinhTaoDe,
+  CauHoi,
+  ChuDeTaiLieu,
+  DangCauHoi,
+  LopHoc,
+  MonHoc,
+  MucDo,
+} from '../types/exam.ts';
+import { CHU_DE_GOI_Y } from '../data/curriculum.ts';
+import { getCatalogForSubjectGrade, lessonId as taoLessonId } from './curriculumCatalog.ts';
+import { MA_DANG_NGAN, MA_MUC_DO_NGAN, taoMaOMaTran } from './matrixExam.ts';
+import { DANH_SACH_DANG_CAU_HO } from './questionSchema.ts';
+
+export interface LuaChonChuDe {
+  /** Khóa duy nhất trong danh sách (dùng cho <option value>). */
+  id: string;
+  nhan: string;
+  /** Mã bài SGK (vd "L10-B09") nếu là bài trong danh mục. */
+  lessonId?: string;
+  /** Mã chủ đề của ma trận (vd "CD2") nếu là chủ đề trích từ tài liệu. */
+  maChuDe?: string;
+  /** Chủ đề dạng chữ gửi cho AI khi không có mã bài. */
+  chuDeChu?: string;
+}
+
+export interface NhomChuDe {
+  nhan: string;
+  muc: LuaChonChuDe[];
+}
+
+export interface YeuCauDoiCau {
+  cauCu: CauHoi;
+  dang: DangCauHoi;
+  mucDo: MucDo;
+  chuDe: LuaChonChuDe | null;
+  /** Chủ đề thầy cô tự gõ (bổ sung hoặc thay thế khi không chọn). */
+  chuDeTuDo: string;
+  goiY: string;
+}
+
+const MAX_TRICH_CAU_CU = 280;
+const MAX_TEXT = 300;
+
+/** Bỏ ký tự điều khiển, dấu <<< >>> và rút gọn để chữ của thầy cô/đề cũ không thể ra lệnh cho AI. */
+export function lamSachChuoi(s: string, max: number): string {
+  return String(s ?? '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+    .replace(/<<<[A-Z_]*>>>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+/** Danh sách chủ đề/bài để chọn: bài SGK theo chương (Vật lí 10–12) hoặc chủ đề gợi ý của lớp. */
+export function taoNhomChuDeMacDinh(mon: MonHoc, lop: LopHoc | string): NhomChuDe[] {
+  const found = getCatalogForSubjectGrade(mon, lop);
+  if (found) {
+    return found.grade.chapters
+      .map((ch) => ({
+        nhan: `Chương ${ch.roman ?? ch.no}. ${ch.title}`,
+        muc: ch.lessons.map((l) => {
+          const id = taoLessonId(found.gradeKey, l.no);
+          return { id, nhan: `Bài ${l.no}. ${l.title}`, lessonId: id };
+        }),
+      }))
+      .filter((g) => g.muc.length > 0);
+  }
+  const goiY = CHU_DE_GOI_Y[mon]?.[lop as LopHoc] ?? [];
+  return goiY.length
+    ? [{ nhan: `Chủ đề gợi ý ${lop}`, muc: goiY.map((t, i) => ({ id: `gy${i}`, nhan: t, chuDeChu: t })) }]
+    : [];
+}
+
+/** Chủ đề đã trích từ tài liệu ở Bước 2 của "Ra đề theo tài liệu". */
+export function taoNhomChuDeTuTaiLieu(topics: ChuDeTaiLieu[]): NhomChuDe[] {
+  const muc = topics
+    .filter((t) => t.maChuDe && t.tenChuDe)
+    .map((t) => ({
+      id: `cd:${t.maChuDe}`,
+      nhan: `${t.maChuDe} · ${t.tenChuDe}`,
+      maChuDe: t.maChuDe,
+      chuDeChu: t.tenChuDe,
+      ...(t.lessonId ? { lessonId: t.lessonId } : {}),
+    }));
+  return muc.length ? [{ nhan: 'Chủ đề trong tài liệu', muc }] : [];
+}
+
+export function tatCaLuaChon(nhom: NhomChuDe[]): LuaChonChuDe[] {
+  return nhom.flatMap((g) => g.muc);
+}
+
+/** Tìm lựa chọn khớp với câu hiện tại (theo bài SGK hoặc tiền tố mã ô ma trận). */
+export function timChuDeHienTai(q: CauHoi, nhom: NhomChuDe[]): LuaChonChuDe | null {
+  const all = tatCaLuaChon(nhom);
+  if (q.lessonId) {
+    const m = all.find((x) => x.lessonId && x.lessonId.toUpperCase() === q.lessonId!.toUpperCase());
+    if (m) return m;
+  }
+  if (q.maOMaTran) {
+    const m = all
+      .filter((x) => x.maChuDe)
+      .sort((a, b) => b.maChuDe!.length - a.maChuDe!.length)
+      .find((x) => q.maOMaTran!.startsWith(x.maChuDe + '-'));
+    if (m) return m;
+  }
+  return null;
+}
+
+export function kiemTraYeuCauDoiCau(yc: YeuCauDoiCau): string | null {
+  if (!DANH_SACH_DANG_CAU_HO.includes(yc.dang)) return 'Dạng câu hỏi không hợp lệ.';
+  if (!yc.chuDe && lamSachChuoi(yc.chuDeTuDo, MAX_TEXT).length < 2) {
+    return 'Hãy chọn bài/chủ đề hoặc gõ chủ đề (ít nhất 2 ký tự).';
+  }
+  return null;
+}
+
+/** Cấu hình gửi /api/generate-questions để soạn đúng 1 câu mới. */
+export function taoCauHinhDoiCau(yc: YeuCauDoiCau, mon: MonHoc, lop: LopHoc, tuDongGanHinh = true): CauHinhTaoDe {
+  const soCauTheoDang: Record<DangCauHoi, number> = { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 };
+  soCauTheoDang[yc.dang] = 1;
+  const phan: string[] = [];
+  const tu = lamSachChuoi(yc.chuDeTuDo, MAX_TEXT);
+  if (tu) phan.push(tu);
+  else if (yc.chuDe && !yc.chuDe.lessonId && yc.chuDe.chuDeChu) phan.push(lamSachChuoi(yc.chuDe.chuDeChu, MAX_TEXT));
+  const goiY = lamSachChuoi(yc.goiY, MAX_TEXT);
+  if (goiY) phan.push(`Yêu cầu thêm: ${goiY}`);
+  const cu = lamSachChuoi(yc.cauCu.noiDung, MAX_TRICH_CAU_CU);
+  if (cu) phan.push(`Soạn câu MỚI, khác ý tưởng và số liệu với câu cũ sau (không lặp lại): "${cu}"`);
+  const lessonIds = yc.chuDe?.lessonId ? [yc.chuDe.lessonId] : undefined;
+  return {
+    mon,
+    lop,
+    chuDe: phan.join('. '),
+    ...(lessonIds ? { selectedLessonIds: lessonIds } : {}),
+    soCauTheoDang,
+    mucDoDuocChon: [yc.mucDo],
+    tuDongGanHinh,
+  };
+}
+
+/** Mã ô ma trận mới khi đổi dạng/mức độ/chủ đề; undefined nếu câu cũ không thuộc ô ma trận nào. */
+export function tinhMaOMaTranMoi(
+  cu: CauHoi,
+  dang: DangCauHoi,
+  mucDo: MucDo,
+  maChuDeMoi?: string,
+): string | undefined {
+  if (!cu.maOMaTran) return undefined;
+  let ma = maChuDeMoi;
+  if (!ma) {
+    const m = new RegExp(`^(.*)-(?:${Object.values(MA_MUC_DO_NGAN).join('|')})(?:-(?:${Object.values(MA_DANG_NGAN).join('|')}))?$`).exec(
+      cu.maOMaTran,
+    );
+    ma = m ? m[1] : undefined;
+  }
+  if (!ma) return cu.maOMaTran;
+  return taoMaOMaTran(ma, mucDo, dang);
+}
+
+/** Câu mới thay vào chỗ câu cũ: giữ id và cột bố cục, xóa kiểm định cũ, cập nhật mã ô ma trận. */
+export function ghepCauSauDoi(cu: CauHoi, moi: CauHoi, yc: Pick<YeuCauDoiCau, 'dang' | 'mucDo' | 'chuDe'>): CauHoi {
+  const dang = moi.dang ?? yc.dang;
+  const mucDo = moi.mucDo ?? yc.mucDo;
+  const ma = tinhMaOMaTranMoi(cu, dang, mucDo, yc.chuDe?.maChuDe);
+  const kq: CauHoi = {
+    ...moi,
+    id: cu.id,
+    kiemDinh: null,
+    chatLuong: null,
+    ...(ma ? { maOMaTran: ma } : {}),
+    ...(cu.cols && dang === 'nhieu_lua_chon' && !moi.cols ? { cols: cu.cols } : {}),
+  };
+  if (!ma) delete kq.maOMaTran;
+  return kq;
+}
+
+/** Mô tả ngắn những gì thay đổi, để hiện trong thông báo. */
+export function moTaThayDoi(cu: CauHoi, yc: Pick<YeuCauDoiCau, 'dang' | 'mucDo' | 'chuDe'>): string[] {
+  const ds: string[] = [];
+  if (cu.dang !== yc.dang) ds.push('dạng câu');
+  if (cu.mucDo !== yc.mucDo) ds.push('mức độ');
+  if (yc.chuDe && ((yc.chuDe.lessonId && yc.chuDe.lessonId !== cu.lessonId) || yc.chuDe.maChuDe)) ds.push('bài/chủ đề');
+  return ds;
+}
+===== HẾT FILE: src/utils/swapQuestion.ts =====
+
+===== FILE: src/utils/swapQuestionClient.ts =====
+// "Đổi câu hỏi" phía trình duyệt: gọi máy chủ soạn 1 câu mới theo lựa chọn của thầy cô.
+// Hai cách soạn: theo danh mục SGK/chủ đề (/api/generate-questions) và theo tài liệu đã tải (/api/doc-generate-questions).
+
+import type { CauHoi, ChuDeTaiLieu, LopHoc, MonHoc } from '../types/exam.ts';
+import { taoMaOMaTran, type KeHoachSinhCauHoi } from './matrixExam.ts';
+import { kiemTraYeuCauDoiCau, taoCauHinhDoiCau, tinhMaOMaTranMoi, type YeuCauDoiCau } from './swapQuestion.ts';
+import { NHAN_DANG_CAU_HO } from './questionSchema.ts';
+
+export class LoiDoiCau extends Error {}
+
+type FetchFn = typeof fetch;
+
+async function doiPhanHoi(res: Response, macDinh: string): Promise<Record<string, unknown>> {
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  if (!res.ok) throw new LoiDoiCau(typeof d.error === 'string' && d.error ? d.error : `${macDinh} (máy chủ trả lỗi ${res.status}).`);
+  return d;
+}
+
+function layCauDauTien(d: Record<string, unknown>, yc: YeuCauDoiCau): CauHoi {
+  const ds = d.questions;
+  const q = Array.isArray(ds) ? (ds[0] as CauHoi | undefined) : undefined;
+  if (!q || typeof q.noiDung !== 'string' || !q.noiDung.trim()) throw new LoiDoiCau('AI chưa trả về câu hỏi hợp lệ. Vui lòng bấm soạn lại.');
+  if (q.dang !== yc.dang) {
+    throw new LoiDoiCau(`AI soạn nhầm dạng (nhận được "${NHAN_DANG_CAU_HO[q.dang] ?? q.dang}", cần "${NHAN_DANG_CAU_HO[yc.dang]}"). Vui lòng bấm soạn lại.`);
+  }
+  return q;
+}
+
+export interface NguCanhDoiCauMacDinh {
+  mon: MonHoc;
+  lop: LopHoc;
+  customRecords?: unknown;
+  tuDongGanHinh?: boolean;
+}
+
+/** Soạn câu mới theo danh mục bài SGK / chủ đề gợi ý / chủ đề tự gõ. */
+export async function sinhCauMoiMacDinh(
+  ctx: NguCanhDoiCauMacDinh,
+  yc: YeuCauDoiCau,
+  signal?: AbortSignal,
+  fetchFn: FetchFn = fetch,
+): Promise<CauHoi> {
+  const loi = kiemTraYeuCauDoiCau(yc);
+  if (loi) throw new LoiDoiCau(loi);
+  const res = await fetchFn('/api/generate-questions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...taoCauHinhDoiCau(yc, ctx.mon, ctx.lop, ctx.tuDongGanHinh ?? true), mauTuyChinh: ctx.customRecords }),
+    signal,
+  });
+  return layCauDauTien(await doiPhanHoi(res, 'Không soạn được câu mới'), yc);
+}
+
+/** Kế hoạch 1 câu cho /api/doc-generate-questions theo chủ đề tài liệu đã chọn. */
+export function taoKeHoachDoiCauTaiLieu(yc: YeuCauDoiCau, topics: ChuDeTaiLieu[]): KeHoachSinhCauHoi {
+  const theoMa = yc.chuDe?.maChuDe ? topics.find((t) => t.maChuDe === yc.chuDe!.maChuDe) : undefined;
+  const maCu = tinhMaOMaTranMoi(yc.cauCu, yc.dang, yc.mucDo);
+  const theoCu = !theoMa && maCu ? topics.find((t) => maCu.startsWith(t.maChuDe + '-')) : undefined;
+  const t = theoMa ?? theoCu ?? topics[0];
+  const maChuDe = t?.maChuDe || 'CD1';
+  const ghi = [yc.chuDeTuDo.trim(), yc.goiY.trim()].filter(Boolean).join('. ');
+  return {
+    maOMaTran: taoMaOMaTran(maChuDe, yc.mucDo, yc.dang),
+    maChuDe,
+    tenChuDe: t?.tenChuDe || 'Theo tài liệu đã tải lên',
+    yeuCauCanDat: [t?.yeuCauCanDat || '', ghi ? `Yêu cầu thêm của giáo viên: ${ghi}` : ''].filter(Boolean).join('\n'),
+    congThuc: t?.congThuc || '',
+    mucDo: yc.mucDo,
+    dang: yc.dang,
+    soCau: 1,
+    ...(t?.lessonId ? { lessonId: t.lessonId } : {}),
+    ...(t?.isOutOfTextbook ? { isOutOfTextbook: true } : {}),
+  };
+}
+
+export interface NguCanhDoiCauTaiLieu {
+  mon: MonHoc;
+  lop: LopHoc;
+  selectedLessonIds?: string[];
+  sources: unknown;
+  vanBanThem: string;
+  yeuCauThem: string;
+  topics: ChuDeTaiLieu[];
+  tuDongGanHinh?: boolean;
+  customRecords?: unknown;
+}
+
+/** Soạn câu mới bám tài liệu đã tải (chế độ "chỉ bám tài liệu"). */
+export async function sinhCauMoiTaiLieu(
+  ctx: NguCanhDoiCauTaiLieu,
+  yc: YeuCauDoiCau,
+  signal?: AbortSignal,
+  fetchFn: FetchFn = fetch,
+): Promise<CauHoi> {
+  if (!yc.chuDe && yc.chuDeTuDo.trim().length < 2) throw new LoiDoiCau('Hãy chọn chủ đề hoặc gõ chủ đề (ít nhất 2 ký tự).');
+  const plan = taoKeHoachDoiCauTaiLieu(yc, ctx.topics);
+  const res = await fetchFn('/api/doc-generate-questions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mon: ctx.mon,
+      lop: ctx.lop,
+      selectedLessonIds: ctx.selectedLessonIds,
+      sources: ctx.sources,
+      vanBanThem: ctx.vanBanThem,
+      yeuCauThem: ctx.yeuCauThem,
+      topics: ctx.topics,
+      plan: [plan],
+      cheDoBamTaiLieu: 'chi_bam_tai_lieu',
+      tuDongGanHinh: ctx.tuDongGanHinh ?? true,
+      mauTuyChinh: ctx.customRecords,
+    }),
+    signal,
+  });
+  const q = layCauDauTien(await doiPhanHoi(res, 'Không soạn được câu mới từ tài liệu'), yc);
+  return { ...q, maOMaTran: plan.maOMaTran };
+}
+===== HẾT FILE: src/utils/swapQuestionClient.ts =====
+
+===== FILE: src/components/DoiCauHoiPanel.tsx =====
+// Bảng "Đổi câu hỏi": chọn bài/chủ đề, dạng câu, mức độ → AI soạn câu mới → xem trước → dùng hoặc giữ câu cũ.
+// Câu cũ chỉ bị thay khi thầy cô bấm "Dùng câu mới".
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Check, Loader2, RefreshCw, X } from 'lucide-react';
+import type { CauHoi, DangCauHoi, MucDo } from '../types/exam.ts';
+import { DANH_SACH_DANG_CAU_HO, DANH_SACH_MUC_DO, NHAN_DANG_CAU_HO } from '../utils/questionSchema.ts';
+import {
+  ghepCauSauDoi,
+  kiemTraYeuCauDoiCau,
+  moTaThayDoi,
+  tatCaLuaChon,
+  timChuDeHienTai,
+  tinhMaOMaTranMoi,
+  type NhomChuDe,
+  type YeuCauDoiCau,
+} from '../utils/swapQuestion.ts';
+import { MathText } from './MathText.tsx';
+
+export interface DoiCauHoiPanelProps {
+  cauHoi: CauHoi;
+  chiSo: number;
+  nhomChuDe: NhomChuDe[];
+  /** Soạn một câu mới theo yêu cầu (gọi máy chủ). Ném lỗi nếu không soạn được. */
+  sinhCauMoi: (yc: YeuCauDoiCau, signal: AbortSignal) => Promise<CauHoi>;
+  /** Thay câu cũ bằng câu mới (đã ghép id, mã ô ma trận). */
+  onApDung: (cauMoi: CauHoi) => void;
+  onDong: () => void;
+}
+
+const CHON_TU_DO = '__tu_do__';
+
+export function DoiCauHoiPanel({ cauHoi, chiSo, nhomChuDe, sinhCauMoi, onApDung, onDong }: DoiCauHoiPanelProps) {
+  const macDinhChuDe = useMemo(() => timChuDeHienTai(cauHoi, nhomChuDe), [cauHoi, nhomChuDe]);
+  const [dang, setDang] = useState<DangCauHoi>(cauHoi.dang);
+  const [mucDo, setMucDo] = useState<MucDo>(cauHoi.mucDo);
+  const [chuDeId, setChuDeId] = useState<string>(macDinhChuDe?.id ?? (nhomChuDe.length ? '' : CHON_TU_DO));
+  const [chuDeTuDo, setChuDeTuDo] = useState('');
+  const [goiY, setGoiY] = useState('');
+  const [dangSinh, setDangSinh] = useState(false);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [cauMoi, setCauMoi] = useState<CauHoi | null>(null);
+  const huyRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => huyRef.current?.abort(), []);
+
+  const chuDe = useMemo(() => tatCaLuaChon(nhomChuDe).find((x) => x.id === chuDeId) ?? null, [nhomChuDe, chuDeId]);
+  const yeuCau: YeuCauDoiCau = { cauCu: cauHoi, dang, mucDo, chuDe, chuDeTuDo: chuDeId === CHON_TU_DO || chuDeTuDo.trim() ? chuDeTuDo : '', goiY };
+  const maMoi = tinhMaOMaTranMoi(cauHoi, dang, mucDo, chuDe?.maChuDe);
+  const lechMaTran = !!cauHoi.maOMaTran && !!maMoi && maMoi !== cauHoi.maOMaTran;
+
+  const soan = async () => {
+    const e = kiemTraYeuCauDoiCau(yeuCau);
+    if (e) {
+      setLoi(e);
+      return;
+    }
+    setLoi(null);
+    setCauMoi(null);
+    setDangSinh(true);
+    huyRef.current?.abort();
+    const ac = new AbortController();
+    huyRef.current = ac;
+    try {
+      const q = await sinhCauMoi(yeuCau, ac.signal);
+      if (!ac.signal.aborted) setCauMoi(q);
+    } catch (err) {
+      setLoi(ac.signal.aborted ? 'Đã dừng.' : err instanceof Error ? err.message : 'Chưa soạn được câu mới. Vui lòng thử lại.');
+    } finally {
+      setDangSinh(false);
+    }
+  };
+
+  const dung = () => {
+    if (!cauMoi) return;
+    onApDung(ghepCauSauDoi(cauHoi, cauMoi, yeuCau));
+    onDong();
+  };
+
+  return (
+    <div
+      className="mt-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3 sm:p-4"
+      data-testid="doi-cau-panel"
+      role="region"
+      aria-label={`Đổi Câu ${chiSo + 1}`}
+    >
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-bold text-slate-900">Đổi Câu {chiSo + 1} bằng câu mới</h3>
+        <span className="grow" />
+        <button type="button" className="btn-secondary h-8 px-2 text-xs" onClick={onDong} aria-label="Đóng bảng đổi câu">
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </div>
+
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div>
+          <label className="text-xs font-semibold text-slate-600" htmlFor={`doi-chude-${cauHoi.id}`}>
+            Bài học / chủ đề
+          </label>
+          <select
+            id={`doi-chude-${cauHoi.id}`}
+            data-testid="doi-cau-chu-de"
+            value={chuDeId}
+            onChange={(e) => setChuDeId(e.target.value)}
+            className="control-input mt-1 h-10 w-full px-2 text-sm"
+          >
+            {!macDinhChuDe && nhomChuDe.length > 0 && <option value="">— Chọn bài / chủ đề —</option>}
+            {nhomChuDe.map((g) => (
+              <optgroup key={g.nhan} label={g.nhan}>
+                {g.muc.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.nhan}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+            <option value={CHON_TU_DO}>Tự gõ chủ đề khác…</option>
+          </select>
+          {(chuDeId === CHON_TU_DO || nhomChuDe.length === 0) && (
+            <input
+              type="text"
+              value={chuDeTuDo}
+              onChange={(e) => setChuDeTuDo(e.target.value)}
+              maxLength={300}
+              placeholder="Ví dụ: Con lắc đơn, bài toán chuyển động ném ngang"
+              data-testid="doi-cau-chu-de-tu-do"
+              className="control-input mt-2 h-10 w-full px-2 text-sm"
+              aria-label="Chủ đề tự gõ"
+            />
+          )}
+        </div>
+
+        <div>
+          <label className="text-xs font-semibold text-slate-600" htmlFor={`doi-mucdo-${cauHoi.id}`}>
+            Mức độ
+          </label>
+          <select
+            id={`doi-mucdo-${cauHoi.id}`}
+            data-testid="doi-cau-muc-do"
+            value={mucDo}
+            onChange={(e) => setMucDo(e.target.value as MucDo)}
+            className="control-input mt-1 h-10 w-full px-2 text-sm"
+          >
+            {DANH_SACH_MUC_DO.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <fieldset className="mt-3">
+        <legend className="text-xs font-semibold text-slate-600">Dạng câu hỏi</legend>
+        <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Dạng câu hỏi mới">
+          {DANH_SACH_DANG_CAU_HO.map((d) => (
+            <label
+              key={d}
+              className={`cursor-pointer rounded-lg border px-3 py-2 text-sm font-medium ${
+                dang === d ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-blue-300'
+              }`}
+            >
+              <input
+                type="radio"
+                name={`doi-dang-${cauHoi.id}`}
+                className="sr-only"
+                checked={dang === d}
+                onChange={() => setDang(d)}
+                data-testid={`doi-cau-dang-${d}`}
+              />
+              {NHAN_DANG_CAU_HO[d]}
+              {d === cauHoi.dang ? ' (hiện tại)' : ''}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="mt-3">
+        <label className="text-xs font-semibold text-slate-600" htmlFor={`doi-goiy-${cauHoi.id}`}>
+          Gợi ý thêm cho AI (không bắt buộc)
+        </label>
+        <input
+          id={`doi-goiy-${cauHoi.id}`}
+          type="text"
+          value={goiY}
+          onChange={(e) => setGoiY(e.target.value)}
+          maxLength={300}
+          placeholder="Ví dụ: có đồ thị, số liệu tròn, bối cảnh thực tế"
+          data-testid="doi-cau-goi-y"
+          className="control-input mt-1 h-10 w-full px-2 text-sm"
+        />
+      </div>
+
+      {lechMaTran && (
+        <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950" data-testid="doi-cau-canh-bao-ma-tran">
+          Câu này đang ở ô ma trận <b>{cauHoi.maOMaTran}</b>. Đổi xong, câu chuyển sang ô <b>{maMoi}</b>; hãy kiểm tra lại ma trận nếu cần giữ đúng số câu từng ô.
+        </p>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn-primary h-10 px-4 text-sm"
+          onClick={() => void soan()}
+          disabled={dangSinh}
+          data-testid="doi-cau-soan"
+        >
+          {dangSinh ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
+          {dangSinh ? 'AI đang soạn câu mới…' : cauMoi ? 'Soạn lại câu khác' : 'Soạn câu mới'}
+        </button>
+        {dangSinh && (
+          <button type="button" className="btn-secondary h-10 px-3 text-sm" onClick={() => huyRef.current?.abort()}>
+            <X className="h-4 w-4" aria-hidden /> Dừng
+          </button>
+        )}
+        <button type="button" className="btn-secondary h-10 px-3 text-sm" onClick={onDong}>
+          Giữ câu cũ
+        </button>
+      </div>
+
+      {loi && (
+        <p role="alert" data-testid="doi-cau-loi" className="mt-3 flex items-start gap-1.5 text-xs text-rose-800">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {loi}
+        </p>
+      )}
+
+      {cauMoi && (
+        <div className="mt-3 rounded-lg border border-emerald-300 bg-white p-3" data-testid="doi-cau-xem-truoc">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">Câu mới (xem trước)</span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">{NHAN_DANG_CAU_HO[cauMoi.dang]}</span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">{cauMoi.mucDo}</span>
+            {cauMoi.hinh && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">Có hình, xem sau khi dùng</span>}
+          </div>
+          <div className="mt-2 text-sm text-slate-900">
+            <MathText text={cauMoi.noiDung} />
+          </div>
+          {cauMoi.phuongAn.length > 0 && (
+            <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+              {cauMoi.phuongAn.map((p, k) => (
+                <li key={k} className="flex gap-1.5">
+                  {cauMoi.dang === 'nhieu_lua_chon' && (
+                    <span className={`font-semibold ${cauMoi.dapAn === 'ABCD'[k] ? 'text-emerald-700' : 'text-slate-500'}`}>{'ABCD'[k]}.</span>
+                  )}
+                  <MathText text={p} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-2 text-xs text-slate-700">
+            <b>Đáp án:</b> {cauMoi.dapAn || '—'}
+          </p>
+          {moTaThayDoi(cauHoi, yeuCau).length > 0 && (
+            <p className="mt-1 text-xs text-slate-500">Đã đổi: {moTaThayDoi(cauHoi, yeuCau).join(', ')}.</p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="btn-primary h-10 px-4 text-sm" onClick={dung} data-testid="doi-cau-dung">
+              <Check className="h-4 w-4" aria-hidden /> Dùng câu mới
+            </button>
+            <button type="button" className="btn-secondary h-10 px-3 text-sm" onClick={() => setCauMoi(null)}>
+              Bỏ câu mới
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+===== HẾT FILE: src/components/DoiCauHoiPanel.tsx =====
+
+PHẦN 2. Sửa src/components/QuestionCard.tsx (5 chỗ):
+
+(1) TÌM dòng: import { MathText } from './MathText.tsx';
+    CHÈN NGAY SAU dòng đó:
+<<<MÃ MỚI
+import { DoiCauHoiPanel } from './DoiCauHoiPanel.tsx';
+import type { NhomChuDe, YeuCauDoiCau } from '../utils/swapQuestion.ts';
+>>>HẾT MÃ MỚI
+
+(2) TRONG interface QuestionCardProps, TÌM dòng: onSaveTemplateToBank?: (payload: SaveToBankPayload) => MauHinh;
+    CHÈN NGAY SAU dòng đó:
+<<<MÃ MỚI
+  /** Bật nút "Đổi câu hỏi": danh sách bài/chủ đề để chọn và hàm soạn câu mới. */
+  doiCau?: {
+    nhomChuDe: NhomChuDe[];
+    sinhCauMoi: (yc: YeuCauDoiCau, signal: AbortSignal) => Promise<CauHoi>;
+  };
+>>>HẾT MÃ MỚI
+
+(3) TRONG hàm export function QuestionCard({ ... }: QuestionCardProps) {, thêm "doiCau," ngay sau "onSaveTemplateToBank," ở phần khai báo tham số; rồi thêm dòng state ngay sau dòng "const [isEditing, setIsEditing] = useState(false);":
+  const [showDoiCau, setShowDoiCau] = useState(false);
+
+(4) TRONG khối nút hành động của thẻ (có các nút "Kiểm định", "Sửa câu hỏi", "Xóa"), TÌM nút có aria-label={`Sửa Câu ${index + 1}`} (nút "Sửa câu hỏi"). CHÈN NGAY TRƯỚC nút đó:
+<<<MÃ MỚI
+          {doiCau && (
+            <button
+              type="button"
+              onClick={() => setShowDoiCau((v) => !v)}
+              aria-label={`Đổi Câu ${index + 1}`}
+              aria-expanded={showDoiCau}
+              data-testid="doi-cau-mo"
+              className="btn-tint-blue px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Đổi câu hỏi
+            </button>
+          )}
+>>>HẾT MÃ MỚI
+
+(5) TÌM khối cảnh báo có data-testid="question-quality-errors" (bắt đầu bằng "{liveQuality.loi.length > 0 && ("). CHÈN NGAY TRƯỚC khối đó:
+<<<MÃ MỚI
+      {doiCau && showDoiCau && (
+        <DoiCauHoiPanel
+          cauHoi={cauHoi}
+          chiSo={index}
+          nhomChuDe={doiCau.nhomChuDe}
+          sinhCauMoi={doiCau.sinhCauMoi}
+          onApDung={(q) => onSave(q)}
+          onDong={() => setShowDoiCau(false)}
+        />
+      )}
+>>>HẾT MÃ MỚI
+
+PHẦN 3. Sửa src/App.tsx (3 chỗ):
+
+(1) TÌM dòng: import { NhapDeCoSanView } from './components/NhapDeCoSanView.tsx';
+    CHÈN NGAY SAU:
+import { sinhCauMoiMacDinh } from './utils/swapQuestionClient.ts';
+import { taoNhomChuDeMacDinh } from './utils/swapQuestion.ts';
+
+(2) TÌM dòng: const handleGenerate = async () => {
+    CHÈN NGAY TRƯỚC dòng đó:
+<<<MÃ MỚI
+  const doiCauMacDinh = useMemo(
+    () => ({
+      nhomChuDe: taoNhomChuDeMacDinh(config.mon, config.lop),
+      sinhCauMoi: (yc: Parameters<typeof sinhCauMoiMacDinh>[1], signal: AbortSignal) =>
+        sinhCauMoiMacDinh(
+          { mon: config.mon, lop: config.lop, customRecords, tuDongGanHinh: config.tuDongGanHinh },
+          yc,
+          signal,
+        ),
+    }),
+    [config.mon, config.lop, config.tuDongGanHinh, customRecords],
+  );
+>>>HẾT MÃ MỚI
+
+(3) Trong danh sách câu hỏi của tab Soạn câu hỏi, TÌM thẻ <QuestionCard key={q.id} cauHoi={q} index={idx} monHienTai={config.mon} ... onSaveTemplateToBank={handleSaveTemplateToBank} />. Thêm một thuộc tính sau onSaveTemplateToBank:
+                      doiCau={doiCauMacDinh}
+
+PHẦN 4. Sửa src/components/DocumentMatrixView.tsx (3 chỗ):
+
+(1) TÌM dòng: import { QuestionCard } from './QuestionCard.tsx';
+    CHÈN NGAY SAU:
+import { sinhCauMoiTaiLieu } from '../utils/swapQuestionClient.ts';
+import { taoNhomChuDeTuTaiLieu, type YeuCauDoiCau } from '../utils/swapQuestion.ts';
+
+(2) TÌM dòng: const handleDownloadWordBundle = () => {
+    CHÈN NGAY TRƯỚC dòng đó:
+<<<MÃ MỚI
+  // "Đổi câu hỏi" trong chế độ theo tài liệu: chọn chủ đề đã trích ở Bước 2, soạn lại bám tài liệu.
+  const doiCauTaiLieu = useMemo(
+    () => ({
+      nhomChuDe: taoNhomChuDeTuTaiLieu(topics),
+      sinhCauMoi: (yc: YeuCauDoiCau, signal: AbortSignal) =>
+        sinhCauMoiTaiLieu(
+          {
+            mon: monHienTai,
+            lop: lopHienTai,
+            selectedLessonIds,
+            sources,
+            vanBanThem,
+            yeuCauThem,
+            topics,
+            tuDongGanHinh,
+            customRecords,
+          },
+          yc,
+          signal,
+        ),
+    }),
+    [monHienTai, lopHienTai, selectedLessonIds, sources, vanBanThem, yeuCauThem, topics, tuDongGanHinh, customRecords],
+  );
+>>>HẾT MÃ MỚI
+
+(3) Có HAI chỗ dùng <QuestionCard ... onSaveTemplateToBank={onSaveTemplateToBank} /> trong file này (một ở Bước 5, một ở Bước 6). Ở CẢ HAI chỗ, thêm một thuộc tính sau onSaveTemplateToBank:
+doiCau={doiCauTaiLieu}
+
+----------------------------------------------------------------------------------------------------
+KIỂM TRA KẾT THÚC
+----------------------------------------------------------------------------------------------------
+Chạy: npx tsc --noEmit (phải sạch) và npm run build (thành công). Rồi thử:
+1. Tab "Soạn câu hỏi", có sẵn vài câu: bấm "Đổi câu hỏi" ở một câu. Bảng hiện bài/chủ đề, mức độ, 4 dạng câu, ô gợi ý.
+2. Chọn dạng khác (ví dụ Đúng / Sai), bấm "Soạn câu mới": hiện bản xem trước có nhãn "Câu mới (xem trước)". Bấm "Giữ câu cũ" thì không có gì thay đổi.
+3. Soạn lại, bấm "Dùng câu mới": câu thay đúng vị trí cũ. Câu khác không đổi.
+4. Tab "Theo tài liệu & ma trận" (Bước 5/6): danh sách chủ đề lấy từ Bước 2.
+Báo lại "8A xong". (Bộ kiểm thử trong gói zip: swapQuestion.test.ts 11 test, swapQuestionClient.test.ts 4 test.)

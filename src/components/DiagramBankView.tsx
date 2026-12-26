@@ -4,11 +4,15 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Layers,
+  Pencil,
+  Plus,
   RotateCcw,
   Search,
   Send,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   KHO_MAU_HINH,
@@ -34,16 +38,38 @@ import {
   formatChapterTitle,
   lessonId as buildLessonId,
 } from '../utils/curriculumCatalog.ts';
+import {
+  nhapKho,
+  taoIdMau,
+  xuatKho,
+  type MauHinhNguoiDung,
+  type RegEntry,
+} from '../utils/customFigure.ts';
 import { renderFigureSafe } from '../utils/figureCheckAdapter.ts';
 import { chuanHoaViTriHinh } from '../utils/questionSchema.ts';
 import { chuanHoaTexPackages } from '../utils/tikzHelpers.ts';
 import { DiagramPreview } from './DiagramPreview.tsx';
+import {
+  ImportFigureDialog,
+  type ImportDraftInfo,
+} from './ImportFigureDialog.tsx';
 import { TikZJaxRenderer } from './TikZJaxRenderer.tsx';
 
 interface DiagramBankViewProps {
   extraTemplates?: MauHinh[];
+  mauNguoiDung?: MauHinhNguoiDung[];
+  defaultMon?: MonHoc;
   questions?: CauHoi[];
   onDeleteCustomTemplate?: (ma: string) => void;
+  onSaveUserFigure?: (
+    mau: MauHinhNguoiDung,
+    isEdit: boolean,
+  ) => { ok: boolean; storageFull?: boolean };
+  onDeleteUserFigure?: (id: string) => void;
+  onImportUserFigures?: (
+    list: MauHinhNguoiDung[],
+    replaceIds: string[],
+  ) => { ok: boolean; storageFull?: boolean };
   onAttachFigureToQuestion?: (
     questionId: string,
     payload: {
@@ -54,15 +80,41 @@ interface DiagramBankViewProps {
   ) => void;
 }
 
-type BankFilterMon = 'Tất cả' | MonHoc | 'Tự lưu';
+type BankFilterMon = 'Tất cả' | MonHoc | 'Tự lưu' | 'Của tôi';
+
+const PHYSICS_LESSON_ID_SET: ReadonlySet<string> = new Set(
+  ['10', '11', '12'].flatMap((g) =>
+    (CATALOG.grades[g]?.chapters || []).flatMap((ch) =>
+      ch.lessons.map((l) => buildLessonId(g, l.no)),
+    ),
+  ),
+);
+
+function downloadUserBankJson(content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `kho-mau-cua-toi-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 interface LazyTemplateCardProps {
   mau: MauHinh;
+  isUserFigure?: boolean;
   selected: boolean;
   onSelect: () => void;
 }
 
-function LazyTemplateCard({ mau, selected, onSelect }: LazyTemplateCardProps) {
+function LazyTemplateCard({
+  mau,
+  isUserFigure = false,
+  selected,
+  onSelect,
+}: LazyTemplateCardProps) {
   const cardRef = useRef<HTMLButtonElement | null>(null);
   const [hasIntersected, setHasIntersected] = useState(false);
 
@@ -126,8 +178,15 @@ function LazyTemplateCard({ mau, selected, onSelect }: LazyTemplateCardProps) {
             {mau.ma}
           </div>
         </div>
-        <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-          {mau.laMauTuyChinh ? 'Tự lưu' : mau.mon}
+        <span
+          data-testid={isUserFigure ? `user-badge-${mau.ma}` : undefined}
+          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+            isUserFigure
+              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          {isUserFigure ? 'Của tôi' : mau.laMauTuyChinh ? 'Tự lưu' : mau.mon}
         </span>
       </div>
 
@@ -179,14 +238,49 @@ function LazyTemplateCard({ mau, selected, onSelect }: LazyTemplateCardProps) {
 
 export function DiagramBankView({
   extraTemplates = [],
+  mauNguoiDung = [],
+  defaultMon = 'Vật lí',
   questions = [],
   onDeleteCustomTemplate,
+  onSaveUserFigure,
+  onDeleteUserFigure,
+  onImportUserFigures,
   onAttachFigureToQuestion,
 }: DiagramBankViewProps) {
-  const allTemplates = useMemo(
-    () => layTatCaMauHinh(extraTemplates),
-    [extraTemplates],
+  const userMauById = useMemo(
+    () => new Map(mauNguoiDung.map((m) => [m.id, m])),
+    [mauNguoiDung],
   );
+
+  const allTemplates = useMemo(() => {
+    const raw = layTatCaMauHinh(extraTemplates);
+    return raw.map((m) => {
+      const userEntry = userMauById.get(m.ma);
+      if (!userEntry) return m;
+      return {
+        ...m,
+        ten: userEntry.ten,
+        mon: userEntry.mon,
+        moTa: userEntry.moTa || `Mẫu của tôi (${userEntry.id}).`,
+      };
+    });
+  }, [extraTemplates, userMauById]);
+
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [importInitialDraft, setImportInitialDraft] = useState<ImportDraftInfo | null>(null);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [importReport, setImportReport] = useState<{
+    added: number;
+    loi: string[];
+    canhBao: string[];
+  } | null>(null);
+  const [pendingImportConflicts, setPendingImportConflicts] = useState<{
+    nonConflicting: MauHinhNguoiDung[];
+    conflicts: MauHinhNguoiDung[];
+    loi: string[];
+    canhBao: string[];
+  } | null>(null);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
 
   const [filterMon, setFilterMon] = useState<BankFilterMon>('Vật lí');
   const [gradeFilter, setGradeFilter] = useState<string>('');
@@ -261,7 +355,12 @@ export function DiagramBankView({
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allTemplates.filter((m) => {
-      if (filterMon === 'Tự lưu') {
+      const isUser =
+        Boolean((FIGURE_LIBRARY_REG[m.ma] as unknown as RegEntry | undefined)?.user) ||
+        userMauById.has(m.ma);
+      if (filterMon === 'Của tôi') {
+        if (!isUser) return false;
+      } else if (filterMon === 'Tự lưu') {
         if (!m.laMauTuyChinh) return false;
       } else if (filterMon !== 'Tất cả' && m.mon !== filterMon) {
         return false;
@@ -286,7 +385,7 @@ export function DiagramBankView({
         lessonText.includes(q)
       );
     });
-  }, [allTemplates, filterMon, lessonAllowedSet, searchQuery]);
+  }, [allTemplates, filterMon, lessonAllowedSet, searchQuery, userMauById]);
 
   const activeMau: MauHinh =
     filteredList.find((m) => m.ma === selectedCode) ??
@@ -329,6 +428,118 @@ export function DiagramBankView({
   }, [activeMau.ma, activeParams, checkResult]);
 
   const activeRegEntry = FIGURE_LIBRARY_REG[activeMau.ma];
+  const activeUserEntry = userMauById.get(activeMau.ma);
+  const isActiveUserFigure =
+    Boolean((activeRegEntry as unknown as RegEntry | undefined)?.user) ||
+    Boolean(activeUserEntry);
+
+  const handleOpenImportNew = () => {
+    setImportInitialDraft(null);
+    setImportDialogOpen(true);
+  };
+
+  const handleOpenEditUserFigure = (mau: MauHinhNguoiDung) => {
+    setImportInitialDraft({
+      mau,
+      daThamSoHoa: mau.params.length > 0,
+      isEdit: true,
+    });
+    setImportDialogOpen(true);
+  };
+
+  const handleExportUserBank = () => {
+    downloadUserBankJson(xuatKho(mauNguoiDung));
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (importFileRef.current) importFileRef.current.value = '';
+    setImportReport(null);
+    setPendingImportConflicts(null);
+    try {
+      const text = await file.text();
+      const parsed = nhapKho(text, { baiHopLe: PHYSICS_LESSON_ID_SET });
+      const existingIdSet = new Set(mauNguoiDung.map((m) => m.id));
+      const nonConflicting = parsed.mau.filter((m) => !existingIdSet.has(m.id));
+      const conflicts = parsed.mau.filter((m) => existingIdSet.has(m.id));
+
+      if (conflicts.length > 0) {
+        setPendingImportConflicts({
+          nonConflicting,
+          conflicts,
+          loi: parsed.loi,
+          canhBao: parsed.canhBao,
+        });
+        return;
+      }
+
+      if (nonConflicting.length > 0 && onImportUserFigures) {
+        const res = onImportUserFigures(nonConflicting, []);
+        if (res.storageFull) {
+          setImportReport({
+            added: nonConflicting.length,
+            loi: [
+              ...parsed.loi,
+              'Bộ nhớ trình duyệt bị đầy hoặc bị chặn — đã tự tải tệp sao lưu .json.',
+            ],
+            canhBao: parsed.canhBao,
+          });
+          return;
+        }
+        setFilterMon('Của tôi');
+        setSelectedCode(nonConflicting[0].id);
+      }
+      setImportReport({
+        added: nonConflicting.length,
+        loi: parsed.loi,
+        canhBao: parsed.canhBao,
+      });
+    } catch (err) {
+      setImportReport({
+        added: 0,
+        loi: [err instanceof Error ? err.message : 'Không đọc được tệp JSON.'],
+        canhBao: [],
+      });
+    }
+  };
+
+  const handleResolveImportConflicts = (strategy: 'overwrite' | 'keep_both') => {
+    if (!pendingImportConflicts || !onImportUserFigures) return;
+    const { nonConflicting, conflicts, loi, canhBao } = pendingImportConflicts;
+    const existingIds = new Set([
+      ...Object.keys(FIGURE_LIBRARY_REG),
+      ...mauNguoiDung.map((m) => m.id),
+      ...nonConflicting.map((m) => m.id),
+    ]);
+
+    let finalList: MauHinhNguoiDung[] = [];
+    let replaceIds: string[] = [];
+    if (strategy === 'overwrite') {
+      finalList = [...nonConflicting, ...conflicts];
+      replaceIds = conflicts.map((c) => c.id);
+    } else {
+      const renamed = conflicts.map((c) => {
+        const nextId = taoIdMau(c.ten, existingIds);
+        existingIds.add(nextId);
+        return { ...c, id: nextId };
+      });
+      finalList = [...nonConflicting, ...renamed];
+      replaceIds = [];
+    }
+
+    onImportUserFigures(finalList, replaceIds);
+    setPendingImportConflicts(null);
+    setImportReport({
+      added: finalList.length,
+      loi,
+      canhBao,
+    });
+    if (finalList.length > 0) {
+      setFilterMon('Của tôi');
+      setSelectedCode(finalList[0].id);
+    }
+  };
 
   const updateParam = (key: string, val: unknown) => {
     setParamDrafts((prev) => ({
@@ -388,9 +599,9 @@ export function DiagramBankView({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Left browser: filters, 3-level KNTT selector & lazy template card grid */}
-      <div className="lg:col-span-7 surface-card p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+      <div className="lg:col-span-7 min-w-0 surface-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">
               Kho mẫu hình ({filteredList.length}/{allTemplates.length} mẫu)
             </h2>
@@ -398,11 +609,126 @@ export function DiagramBankView({
               Chọn mẫu theo môn hoặc theo Lớp → Chương → Bài (SGK Vật lí KNTT), chỉnh tham số và gắn trực tiếp vào câu hỏi.
             </p>
           </div>
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+            <button
+              type="button"
+              data-testid="open-import-figure-btn"
+              onClick={handleOpenImportNew}
+              className="btn-primary px-3 py-2 min-h-[40px] text-xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Nạp hình mới
+            </button>
+            <button
+              type="button"
+              data-testid="export-user-bank-btn"
+              onClick={handleExportUserBank}
+              disabled={mauNguoiDung.length === 0}
+              className="btn-secondary px-2.5 py-2 min-h-[40px] text-xs cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              Xuất kho của tôi
+            </button>
+            <input
+              ref={importFileRef}
+              type="file"
+              accept=".json,application/json"
+              data-testid="import-user-bank-input"
+              onChange={(e) => void handleImportFileChange(e)}
+              className="sr-only"
+              id="import-user-bank-file"
+            />
+            <label
+              htmlFor="import-user-bank-file"
+              data-testid="import-user-bank-btn"
+              className="btn-secondary px-2.5 py-2 min-h-[40px] text-xs cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Upload className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              Nhập kho
+            </label>
+          </div>
         </div>
 
+        {/* Import conflict prompt */}
+        {pendingImportConflicts && (
+          <div
+            data-testid="import-conflict-banner"
+            className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2"
+          >
+            <div className="font-semibold">
+              Phát hiện {pendingImportConflicts.conflicts.length} mẫu trùng mã với kho hiện có (
+              {pendingImportConflicts.conflicts.map((c) => c.id).join(', ')}). Thầy/cô muốn ghi đè hay giữ cả hai?
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                data-testid="import-conflict-overwrite-btn"
+                onClick={() => handleResolveImportConflicts('overwrite')}
+                className="min-h-[38px] px-3 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+              >
+                Ghi đè mẫu cũ
+              </button>
+              <button
+                type="button"
+                data-testid="import-conflict-keep-both-btn"
+                onClick={() => handleResolveImportConflicts('keep_both')}
+                className="min-h-[38px] px-3 rounded-lg border border-amber-400 bg-white text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+              >
+                Giữ cả hai (tạo mã mới)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingImportConflicts(null)}
+                className="min-h-[38px] px-3 rounded-lg text-slate-700 hover:bg-amber-100/60 cursor-pointer"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Import report banner */}
+        {importReport && (
+          <div
+            data-testid="import-report-banner"
+            className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+              importReport.loi.length > 0
+                ? 'border-amber-200 bg-amber-50 text-amber-950'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">
+                Đã nhập {importReport.added} mẫu hình của tôi.
+              </span>
+              <button
+                type="button"
+                onClick={() => setImportReport(null)}
+                className="text-[11px] font-semibold underline cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+            {importReport.loi.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 text-rose-800">
+                {importReport.loi.map((msg, i) => (
+                  <li key={i}>{msg}</li>
+                ))}
+              </ul>
+            )}
+            {importReport.canhBao.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                {importReport.canhBao.map((msg, i) => (
+                  <li key={i}>{msg}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* Subject filter tabs */}
-        <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100/90 p-1">
-          {(['Vật lí', 'Toán', 'Hóa học', 'Tất cả', 'Tự lưu'] as const).map((mon) => (
+        <div className="flex gap-1.5 overflow-x-auto rounded-xl bg-slate-100/90 p-1">
+          {(['Vật lí', 'Toán', 'Hóa học', 'Tất cả', 'Của tôi', 'Tự lưu'] as const).map((mon) => (
             <button
               key={mon}
               type="button"
@@ -421,7 +747,7 @@ export function DiagramBankView({
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              {mon}
+              {mon === 'Của tôi' ? `Của tôi (${mauNguoiDung.length})` : mon}
             </button>
           ))}
         </div>
@@ -539,6 +865,10 @@ export function DiagramBankView({
                 <LazyTemplateCard
                   key={m.ma}
                   mau={m}
+                  isUserFigure={
+                    Boolean((FIGURE_LIBRARY_REG[m.ma] as unknown as RegEntry | undefined)?.user) ||
+                    userMauById.has(m.ma)
+                  }
                   selected={m.ma === activeMau.ma}
                   onSelect={() => setSelectedCode(m.ma)}
                 />
@@ -549,7 +879,7 @@ export function DiagramBankView({
       </div>
 
       {/* Right detail editor & 400ms debounced live preview */}
-      <div className="lg:col-span-5 surface-card p-5 sm:p-6 space-y-5 lg:sticky lg:top-6">
+      <div className="lg:col-span-5 min-w-0 surface-card p-4 sm:p-6 space-y-5 lg:sticky lg:top-6">
         <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="min-w-0">
             <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 mb-1">
@@ -558,6 +888,14 @@ export function DiagramBankView({
               <span>{activeMau.linhVuc}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono font-semibold text-slate-700">{activeMau.ma}</span>
+              {isActiveUserFigure && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="rounded bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    Của tôi
+                  </span>
+                </>
+              )}
               {activeMau.laMauTuyChinh && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -585,7 +923,52 @@ export function DiagramBankView({
               </div>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isActiveUserFigure && activeUserEntry && (
+              <button
+                type="button"
+                data-testid="edit-user-figure-btn"
+                onClick={() => handleOpenEditUserFigure(activeUserEntry)}
+                className="btn-secondary px-3 py-1.5 text-xs cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                Sửa
+              </button>
+            )}
+            {isActiveUserFigure && onDeleteUserFigure && (
+              confirmDeleteUserId === activeMau.ma ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="confirm-delete-user-figure-btn"
+                    onClick={() => {
+                      onDeleteUserFigure(activeMau.ma);
+                      setConfirmDeleteUserId(null);
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 cursor-pointer"
+                  >
+                    Xác nhận xóa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteUserId(null)}
+                    className="min-h-[34px] px-2 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="delete-user-figure-btn"
+                  onClick={() => setConfirmDeleteUserId(activeMau.ma)}
+                  className="btn-danger-ghost px-3 py-1.5 text-xs cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Xóa
+                </button>
+              )
+            )}
             {activeMau.laMauTuyChinh && onDeleteCustomTemplate && (
               <button
                 type="button"
@@ -873,6 +1256,30 @@ export function DiagramBankView({
           )}
         </div>
       </div>
+      <ImportFigureDialog
+        open={importDialogOpen}
+        defaultMon={defaultMon}
+        existingIds={[
+          ...Object.keys(FIGURE_LIBRARY_REG),
+          ...mauNguoiDung.map((m) => m.id),
+        ]}
+        initialDraft={importInitialDraft}
+        onSave={(mau, isEdit) => {
+          const result = onSaveUserFigure
+            ? onSaveUserFigure(mau, isEdit)
+            : { ok: true };
+          if (result.ok) {
+            setFilterMon('Của tôi');
+            setSelectedCode(mau.id);
+          }
+          return result;
+        }}
+        onOpenSimilar={(id) => {
+          setFilterMon('Tất cả');
+          setSelectedCode(id);
+        }}
+        onClose={() => setImportDialogOpen(false)}
+      />
     </div>
   );
 }

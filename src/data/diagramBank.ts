@@ -120,11 +120,12 @@ function looksLikeLegacyPhysicsParams(
 function buildFigureLibraryParamDefs(tpl: FigureLibraryTemplate): DinhNghiaThongSo[] {
   return Object.entries(tpl.params || {}).map(([key, spec]) => {
     const isBool = typeof spec.def === 'boolean';
+    const isNum = typeof spec.def === 'number';
     return {
       key,
       ten: spec.u ? `${key} (${spec.u})` : key,
-      kieu: isBool ? 'boolean' : 'string',
-      macDinh: spec.def as string | boolean,
+      kieu: isBool ? 'boolean' : isNum ? 'number' : 'string',
+      macDinh: spec.def as string | number | boolean,
       ...(spec.u ? { donVi: spec.u } : {}),
       moTa:
         spec.note ||
@@ -145,6 +146,8 @@ function pickLibraryParamsOnly(
       out[key] = spec.def;
     } else if (typeof spec.def === 'boolean') {
       out[key] = bool(val, spec.def);
+    } else if (typeof spec.def === 'number') {
+      out[key] = num(val, spec.def);
     } else {
       out[key] = val === null ? '' : String(val);
     }
@@ -153,11 +156,16 @@ function pickLibraryParamsOnly(
 }
 
 function buildFigureLibraryMauHinh(tpl: FigureLibraryTemplate): MauHinh {
+  const isUserEntry = Boolean((tpl as unknown as { user?: boolean }).user);
   const firstLesson = tpl.lessons?.[0];
   const resolved = firstLesson ? findLessonById(firstLesson, 'Vật lí') : null;
-  const linhVuc = resolved
-    ? `${resolved.chapter.title} (Lớp ${resolved.gradeKey})`
-    : 'Vật lí KNTT';
+  const linhVuc = isUserEntry
+    ? resolved
+      ? `${resolved.chapter.title} (Lớp ${resolved.gradeKey})`
+      : 'Mẫu của tôi'
+    : resolved
+      ? `${resolved.chapter.title} (Lớp ${resolved.gradeKey})`
+      : 'Vật lí KNTT';
   const paramDefs = buildFigureLibraryParamDefs(tpl);
   const legacyFallback = LEGACY_PHYSICS_BY_ID.get(tpl.id);
 
@@ -1207,7 +1215,21 @@ export const KHO_MAU_HINH: MauHinh[] = [
 ];
 
 export function layTatCaMauHinh(extraTemplates: MauHinh[] = []): MauHinh[] {
-  return [...KHO_MAU_HINH, ...extraTemplates];
+  const seen = new Set<string>(KHO_MAU_HINH.map((m) => m.ma));
+  const out: MauHinh[] = [...KHO_MAU_HINH];
+  for (const m of extraTemplates) {
+    if (!seen.has(m.ma)) {
+      seen.add(m.ma);
+      out.push(m);
+    }
+  }
+  for (const [id, tpl] of Object.entries(FIGURE_LIBRARY_REG)) {
+    if (!seen.has(id) && (tpl as unknown as { user?: boolean }).user) {
+      seen.add(id);
+      out.push(buildFigureLibraryMauHinh(tpl));
+    }
+  }
+  return out;
 }
 
 export function timMauHinhTheoMa(

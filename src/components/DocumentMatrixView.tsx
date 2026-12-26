@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Shuffle,
   Sparkles,
+  Square,
   Table2,
   Trash2,
   Upload,
@@ -56,6 +57,15 @@ import {
   type DocChunkFailure,
 } from '../utils/documentAnalysisClient.ts';
 import {
+  chaySoanDeTheoLo,
+  DOC_GENERATE_DEFAULT_BATCH_SIZE,
+  goiApiSoanDeLoStream,
+  rutGonNguonChoLo,
+  rutGonVanBanNguonChoLo,
+  tinhKeHoachConLai,
+  type DocGenerateProgress,
+} from '../utils/docGenerateClient.ts';
+import {
   MAU_CAU_TRUC_DE,
   taoPhanTuMau,
   tinhTongDiemCauTruc,
@@ -90,6 +100,7 @@ import {
   taoPhanMaTranKhopCauTrucHienCo,
   taoTaiLieuWordHoanChinh,
   taiXuongTaiLieuWord,
+  type KeHoachSinhCauHoi,
   THONG_BAO_AI_TRONG_SO_LOI,
   xuatBangDacTaCSV,
 } from '../utils/matrixExam.ts';
@@ -108,6 +119,12 @@ import type { SaveToBankPayload } from './DiagramPreview.tsx';
 import { MathText } from './MathText.tsx';
 import { QualityGatePanel } from './QualityGatePanel.tsx';
 import { QuestionCard } from './QuestionCard.tsx';
+import { sinhCauMoiTaiLieu } from '../utils/swapQuestionClient.ts';
+import { taoNhomChuDeTuTaiLieu, type YeuCauDoiCau } from '../utils/swapQuestion.ts';
+import { WizardNavBar } from './WizardNavBar.tsx';
+import { chayTheoLo, chiaKeHoachTheoLo, kiemTraSangBuoc } from '../utils/wizardRun.ts';
+import { ExamLintPanel, kiemLoiDanhSachCauHoi, tuSuaCauHoiAnToan } from './ExamLintPanel.tsx';
+import { LintExportConfirmModal } from './LintExportConfirmModal.tsx';
 import { ExamStylePanel } from './ExamStylePanel.tsx';
 import {
   loadExamStylePrefs,
@@ -120,12 +137,21 @@ import {
   xuatDanhSachCauHoiTexHoanChinh,
 } from '../utils/latexExporter.ts';
 
+import type { ExamMatrixSnapshot } from './ExamAnalysisView.tsx';
+import { ExamDossierModal } from './ExamDossierModal.tsx';
+import { PrintPreflightPopover } from './PrintPreflightPopover.tsx';
+import {
+  xayDungKhoiPhongCachPrompt,
+  type HoSoPhongCach,
+} from '../utils/styleProfile.ts';
+
 interface DocumentMatrixViewProps {
   monHienTai: MonHoc;
   lopHienTai: LopHoc;
   selectedLessonIds?: string[];
   questions: CauHoi[];
   customRecords: MauHinhLuuTru[];
+  mauNguoiDung?: import('../utils/customFigure.ts').MauHinhNguoiDung[];
   extraTemplates: MauHinh[];
   examStylePrefs?: ExamExportStylePrefs;
   onChangeExamStylePrefs?: (next: ExamExportStylePrefs) => void;
@@ -156,6 +182,8 @@ interface DocumentMatrixViewProps {
     maMauCauTruc?: MaMauCauTrucDe,
     phan?: Record<DangCauHoi, PhanCauTrucDe>,
   ) => void;
+  onMatrixSnapshotChange?: (snapshot: ExamMatrixSnapshot | null) => void;
+  styleProfile?: HoSoPhongCach;
 }
 
 type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -185,6 +213,7 @@ export function DocumentMatrixView({
   selectedLessonIds = [],
   questions,
   customRecords,
+  mauNguoiDung = [],
   extraTemplates,
   examStylePrefs,
   onChangeExamStylePrefs,
@@ -209,7 +238,10 @@ export function DocumentMatrixView({
   onSaveTemplateToBank,
   onOpenVerifyTab,
   onOpenShuffleTab,
+  onMatrixSnapshotChange,
+  styleProfile,
 }: DocumentMatrixViewProps) {
+  const [dossierOpen, setDossierOpen] = useState(false);
   const [localStylePrefs, setLocalStylePrefs] =
     useState<ExamExportStylePrefs>(loadExamStylePrefs);
   const effectiveStylePrefs = examStylePrefs ?? localStylePrefs;
@@ -241,6 +273,22 @@ export function DocumentMatrixView({
   const [analysisProgress, setAnalysisProgress] = useState<DocAnalysisProgressState | null>(null);
   const [failedChunks, setFailedChunks] = useState<DocChunkFailure[]>([]);
   const analysisAbortRef = useRef<AbortController | null>(null);
+  // Tạm dừng / tiếp tục: phân tích tài liệu (Bước 1) và soạn đề theo lô (Bước 5)
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const buocTruocRef = useRef<StepNumber | null>(null);
+  const [analysisPaused, setAnalysisPaused] = useState(false);
+  const analysisPauseRef = useRef(false);
+  const genRunRef = useRef<{
+    batches: KeHoachSinhCauHoi[][];
+    next: number;
+    acc: CauHoi[];
+    mode: CheDoBamTaiLieu;
+    tongCau: number;
+  } | null>(null);
+  const genPauseRef = useRef(false);
+  const genAbortRef = useRef<AbortController | null>(null);
+  const [genPaused, setGenPaused] = useState(false);
+  const [genProgress, setGenProgress] = useState<{ lo: number; tongLo: number; cau: number; tongCau: number } | null>(null);
 
   // Step 3 state
   const [soMucDo, setSoMucDo] = useState<SoLuongMucDo>(3);
@@ -283,8 +331,17 @@ export function DocumentMatrixView({
     useState<CheDoBamTaiLieu>('chi_bam_tai_lieu');
   const [tuDongGanHinh, setTuDongGanHinh] = useState(true);
   const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
+  const [generationProgress, setGenerationProgress] =
+    useState<DocGenerateProgress | null>(null);
+  const generateAbortRef = useRef<AbortController | null>(null);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [filterStep6, setFilterStep6] = useState<FilterModeStep6>('tat_ca');
+
+  useEffect(() => {
+    return () => {
+      generateAbortRef.current?.abort();
+    };
+  }, []);
 
   // Step 7 state
   const [exportTitle, setExportTitle] = useState(
@@ -296,6 +353,32 @@ export function DocumentMatrixView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [pendingLintExport, setPendingLintExport] = useState<{
+    action: (ds: CauHoi[]) => void;
+    errorCount: number;
+  } | null>(null);
+
+  const lintSummary = useMemo(
+    () => kiemLoiDanhSachCauHoi(questions).tomTat,
+    [questions],
+  );
+
+  const runExportWithLintGuard = useCallback(
+    (action: (ds: CauHoi[]) => void) => {
+      const check = kiemLoiDanhSachCauHoi(questions);
+      if (check.tomTat.loi > 0) {
+        setPendingLintExport({ action, errorCount: check.tomTat.loi });
+        return;
+      }
+      const run = () => action(questions);
+      if (onConfirmYellowExport) {
+        onConfirmYellowExport(run);
+      } else {
+        run();
+      }
+    },
+    [onConfirmYellowExport, questions],
+  );
 
   const activeLevels = useMemo(
     () => layDanhSachMucDoTheoSoLuong(soMucDo),
@@ -351,6 +434,37 @@ export function DocumentMatrixView({
     });
     return warnings;
   }, [activeLevels, currentTargetPct, validationResult]);
+
+  useEffect(() => {
+    if (!onMatrixSnapshotChange) return;
+    if (validationResult.tongCauMaTran <= 0 || syncedMatrixRows.length === 0) {
+      onMatrixSnapshotChange(null);
+      return;
+    }
+    onMatrixSnapshotChange({
+      rows: syncedMatrixRows,
+      soMucDo,
+      activeLevels,
+      targetPctByLevel: [...currentTargetPct],
+      tongCau: validationResult.tongCauMaTran,
+      tongDiem: validationResult.tongDiemCauTruc,
+      diemTheoDang: {
+        nhieu_lua_chon: phanCauTruc.nhieu_lua_chon.diemPhan,
+        dung_sai: phanCauTruc.dung_sai.diemPhan,
+        tra_loi_ngan: phanCauTruc.tra_loi_ngan.diemPhan,
+        tu_luan: phanCauTruc.tu_luan.diemPhan,
+      },
+    });
+  }, [
+    activeLevels,
+    currentTargetPct,
+    onMatrixSnapshotChange,
+    phanCauTruc,
+    soMucDo,
+    syncedMatrixRows,
+    validationResult.tongCauMaTran,
+    validationResult.tongDiemCauTruc,
+  ]);
 
   // Step 7 specification table
   const bangDacTa = useMemo(
@@ -610,6 +724,15 @@ export function DocumentMatrixView({
   runAllocateMatrixRef.current = runAllocateMatrix;
 
   const handleCancelAnalyzeTopics = () => {
+    analysisPauseRef.current = false;
+    setAnalysisPaused(false);
+    analysisAbortRef.current?.abort();
+  };
+
+  /** Tạm dừng phân tích: dừng gửi, giữ các phần đã xong (đã lưu bộ nhớ đệm) để tiếp tục sau. */
+  const handlePauseAnalyzeTopics = () => {
+    analysisPauseRef.current = true;
+    setAnalysisPaused(true);
     analysisAbortRef.current?.abort();
   };
 
@@ -624,6 +747,8 @@ export function DocumentMatrixView({
       return;
     }
 
+    analysisPauseRef.current = false;
+    setAnalysisPaused(false);
     analysisAbortRef.current?.abort();
     const ctrl = new AbortController();
     analysisAbortRef.current = ctrl;
@@ -1025,54 +1150,136 @@ export function DocumentMatrixView({
     setInfoMsg('Đã tự động cập nhật số câu và phân bổ đủ 10 điểm theo ma trận vừa nhập.');
   };
 
-  const handleGenerateQuestionsFromMatrix = async (overrideMode?: CheDoBamTaiLieu) => {
+  const fullGenerationPlan = useMemo(
+    () => taoKeHoachSinhTuMaTran(syncedMatrixRows, topics, soMucDo),
+    [syncedMatrixRows, topics, soMucDo],
+  );
+
+  const remainingGenerationPlan = useMemo(
+    () => tinhKeHoachConLai(fullGenerationPlan, questions),
+    [fullGenerationPlan, questions],
+  );
+
+  const remainingQuestionCount = useMemo(
+    () => remainingGenerationPlan.reduce((sum, item) => sum + item.soCau, 0),
+    [remainingGenerationPlan],
+  );
+
+  const handleStopGeneratingQuestions = () => {
+    generateAbortRef.current?.abort();
+    genPauseRef.current = true;
+    genAbortRef.current?.abort();
+  };
+
+  /** Soạn đề theo từng lô nhỏ (≤ 6 câu). Bấm Tạm dừng thì giữ các câu đã soạn; Tiếp tục chạy phần còn lại. */
+  const handleGenerateQuestionsFromMatrix = async (overrideMode?: CheDoBamTaiLieu, tiepTuc = false) => {
     setErrorMsg(null);
     setInfoMsg(null);
-    const activeMode = overrideMode || cheDoBamTaiLieu;
-    const plan = taoKeHoachSinhTuMaTran(syncedMatrixRows, topics, soMucDo);
 
-    if (plan.length === 0) {
-      setErrorMsg('Ma trận chưa có câu hỏi nào. Vui lòng nhập số câu ở Bước 3.');
-      return;
+    if (!tiepTuc || !genRunRef.current) {
+      const activeMode = overrideMode || cheDoBamTaiLieu;
+      const plan = taoKeHoachSinhTuMaTran(syncedMatrixRows, topics, soMucDo);
+      if (plan.length === 0) {
+        setErrorMsg('Ma trận chưa có câu hỏi nào. Vui lòng nhập số câu ở Bước 3.');
+        return;
+      }
+      genRunRef.current = {
+        batches: chiaKeHoachTheoLo(plan, 6),
+        next: 0,
+        acc: [],
+        mode: activeMode,
+        tongCau: plan.reduce((t, x) => t + x.soCau, 0),
+      };
     }
+    const run = genRunRef.current;
+    if (!run) return;
 
+    genPauseRef.current = false;
+    setGenPaused(false);
+    genAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    genAbortRef.current = ctrl;
     setIsGeneratingQuestions(true);
-    try {
-      const res = await fetch('/api/doc-generate-questions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mon: monHienTai,
-          lop: lopHienTai,
-          selectedLessonIds,
-          sources,
-          vanBanThem,
-          yeuCauThem,
-          topics,
-          plan,
-          cheDoBamTaiLieu: activeMode,
-          tuDongGanHinh,
-          mauTuyChinh: customRecords,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Không thể soạn đề từ tài liệu và ma trận.');
-      }
-      if (!Array.isArray(data?.questions) || data.questions.length === 0) {
-        throw new Error('Gemini chưa trả về danh sách câu hỏi.');
-      }
-      onApplyQuestions(data.questions, { triggerBackgroundVerify: true });
+    setGenProgress({ lo: run.next, tongLo: run.batches.length, cau: run.acc.length, tongCau: run.tongCau });
+
+    const ketQua = await chayTheoLo(
+      run.batches,
+      run.next,
+      async (lo) => {
+        const res = await fetch('/api/doc-generate-questions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mon: monHienTai,
+            lop: lopHienTai,
+            selectedLessonIds,
+            sources,
+            vanBanThem,
+            yeuCauThem,
+            topics,
+            plan: lo,
+            cheDoBamTaiLieu: run.mode,
+            tuDongGanHinh,
+            mauTuyChinh: customRecords,
+          }),
+          signal: ctrl.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || 'Không thể soạn đề từ tài liệu và ma trận.');
+        if (!Array.isArray(data?.questions) || data.questions.length === 0) {
+          throw new Error('Gemini chưa trả về danh sách câu hỏi.');
+        }
+        return data.questions as CauHoi[];
+      },
+      { daTamDung: () => genPauseRef.current },
+      (qs, i) => {
+        const daCo = new Set(run.acc.map((q) => q.id));
+        for (const q of qs) run.acc.push(daCo.has(q.id) ? { ...q, id: `${q.id}_l${i + 1}` } : q);
+        run.next = i + 1;
+        setGenProgress({ lo: run.next, tongLo: run.batches.length, cau: run.acc.length, tongCau: run.tongCau });
+        // Hiện ngay các câu đã soạn để thầy cô xem trong lúc các lô sau còn chạy.
+        if (run.next < run.batches.length) onApplyQuestions([...run.acc]);
+      },
+    );
+    run.next = ketQua.tiepTheo;
+
+    if (genAbortRef.current === ctrl) genAbortRef.current = null;
+    setIsGeneratingQuestions(false);
+
+    if (ketQua.trangThai === 'xong') {
+      onApplyQuestions([...run.acc], { triggerBackgroundVerify: true });
       setInfoMsg(
-        `Đã soạn xong ${data.questions.length} câu hỏi mới (gắn mã ô ma trận & nguồn tài liệu) và đồng bộ sang Kiểm định / Trộn đề.`,
+        `Đã soạn xong ${run.acc.length} câu hỏi mới (gắn mã ô ma trận & nguồn tài liệu) và đồng bộ sang Kiểm định / Trộn đề.`,
       );
-    } catch (err) {
+      genRunRef.current = null;
+      setGenProgress(null);
+    } else if (ketQua.trangThai === 'tam_dung') {
+      if (run.acc.length > 0) onApplyQuestions([...run.acc]);
+      setGenPaused(true);
+    } else if (ketQua.trangThai === 'huy') {
+      genRunRef.current = null;
+      setGenProgress(null);
+    } else {
+      // Lỗi (429, mạng…): giữ các lô đã xong, cho thầy cô bấm Tiếp tục để thử lại đúng lô lỗi.
+      if (run.acc.length > 0) onApplyQuestions([...run.acc]);
+      setGenPaused(true);
       setErrorMsg(
-        formatGeminiErrorResponse(err, 'Lỗi khi soạn câu hỏi từ ma trận.').message,
+        `${formatGeminiErrorResponse(ketQua.loi, 'Lỗi khi soạn câu hỏi từ ma trận.').message} Đã giữ ${run.acc.length}/${run.tongCau} câu; bấm "Tiếp tục" để soạn phần còn lại.`,
       );
-    } finally {
-      setIsGeneratingQuestions(false);
     }
+  };
+
+  const handlePauseGenerate = () => {
+    genPauseRef.current = true;
+    genAbortRef.current?.abort();
+  };
+
+  const handleResumeGenerate = () => void handleGenerateQuestionsFromMatrix(undefined, true);
+
+  const handleDiscardPausedGenerate = () => {
+    genRunRef.current = null;
+    setGenPaused(false);
+    setGenProgress(null);
   };
 
   const handleRegenerateSingleStrict = async (question: CauHoi) => {
@@ -1104,27 +1311,23 @@ export function DocumentMatrixView({
         },
       ];
 
-      const res = await fetch('/api/doc-generate-questions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mon: monHienTai,
-          lop: lopHienTai,
-          selectedLessonIds,
-          sources,
-          vanBanThem,
-          yeuCauThem,
-          topics,
-          plan: singlePlan,
-          cheDoBamTaiLieu: 'chi_bam_tai_lieu',
-          tuDongGanHinh,
-          mauTuyChinh: customRecords,
-        }),
+      const data = await goiApiSoanDeLoStream({
+        mon: monHienTai,
+        lop: lopHienTai,
+        selectedLessonIds,
+        sources: rutGonNguonChoLo(sources, singlePlan),
+        vanBanThem: rutGonVanBanNguonChoLo(vanBanThem, singlePlan),
+        yeuCauThem,
+        topics,
+        plan: singlePlan,
+        cheDoBamTaiLieu: 'chi_bam_tai_lieu',
+        tuDongGanHinh,
+        mauTuyChinh: customRecords,
+        mauNguoiDung,
+        phongCach: styleProfile
+          ? xayDungKhoiPhongCachPrompt(styleProfile, monHienTai, [question.dang])
+          : '',
       });
-      const data = await res.json();
-      if (!res.ok || !Array.isArray(data?.questions) || !data.questions[0]) {
-        throw new Error(data?.error || 'Không thể soạn lại câu hỏi.');
-      }
 
       const replacement: CauHoi = {
         ...data.questions[0],
@@ -1142,7 +1345,31 @@ export function DocumentMatrixView({
     }
   };
 
-  const handleDownloadWordBundle = () => {
+  // "Đổi câu hỏi" trong chế độ theo tài liệu: chọn chủ đề đã trích ở Bước 2, soạn lại bám tài liệu.
+  const doiCauTaiLieu = useMemo(
+    () => ({
+      nhomChuDe: taoNhomChuDeTuTaiLieu(topics),
+      sinhCauMoi: (yc: YeuCauDoiCau, signal: AbortSignal) =>
+        sinhCauMoiTaiLieu(
+          {
+            mon: monHienTai,
+            lop: lopHienTai,
+            selectedLessonIds,
+            sources,
+            vanBanThem,
+            yeuCauThem,
+            topics,
+            tuDongGanHinh,
+            customRecords,
+          },
+          yc,
+          signal,
+        ),
+    }),
+    [monHienTai, lopHienTai, selectedLessonIds, sources, vanBanThem, yeuCauThem, topics, tuDongGanHinh, customRecords],
+  );
+
+  const handleDownloadWordBundle = (overrideQuestions?: CauHoi[]) => {
     const html = taoTaiLieuWordHoanChinh({
       tieuDe: exportTitle.trim() || `ĐỀ KIỂM TRA MÔN ${monHienTai.toUpperCase()}`,
       mon: monHienTai,
@@ -1153,7 +1380,7 @@ export function DocumentMatrixView({
       phanCauTruc,
       kiemTra: validationResult,
       bangDacTa,
-      questions,
+      questions: overrideQuestions ?? questions,
     });
     taiXuongTaiLieuWord(html, 'bo-de-ma-tran-dac-ta.doc');
   };
@@ -1185,8 +1412,52 @@ export function DocumentMatrixView({
     }));
   }, [questions, phanCauTruc]);
 
+  useEffect(() => {
+    if (buocTruocRef.current !== null && buocTruocRef.current !== currentStep) {
+      rootRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+    buocTruocRef.current = currentStep;
+  }, [currentStep]);
+
+  // ---- Thanh điều hướng: Quay lại / Tạm dừng / Tiếp theo ----
+  const kiemTraBuocTiep = kiemTraSangBuoc(currentStep, {
+    soChuDe: topics.length,
+    tongCauMaTran: validationResult.tongCauMaTran,
+    maTranHopLe: matrixValidationErrors.length === 0 && validationResult.hopLe,
+    soCauDaSoan: questions.length,
+  });
+  const tenBuoc = (n: number) => STEPS.find((x) => x.step === n)?.shortTitle.replace(/^\d+\.\s*/, '');
+  const dangChayBatKy = isAnalyzingTopics || isGeneratingQuestions;
+  const daTamDungBatKy = !dangChayBatKy && (analysisPaused || genPaused);
+  const trangThaiNav = (() => {
+    if (isAnalyzingTopics) return analysisProgress?.statusText || 'Đang phân tích tài liệu…';
+    if (isGeneratingQuestions && genProgress) {
+      return `Đang soạn đề: lô ${Math.min(genProgress.lo + 1, genProgress.tongLo)}/${genProgress.tongLo} · đã có ${genProgress.cau}/${genProgress.tongCau} câu.`;
+    }
+    if (analysisPaused) {
+      return `Đã tạm dừng phân tích${analysisProgress ? `: xong ${analysisProgress.completedParts}/${analysisProgress.totalParts} phần` : ''}. Các phần đã xong được giữ lại; bấm Tiếp tục để làm phần còn lại.`;
+    }
+    if (genPaused && genProgress) {
+      return `Đã tạm dừng: đã soạn ${genProgress.cau}/${genProgress.tongCau} câu (lô ${genProgress.lo}/${genProgress.tongLo}). Bấm Tiếp tục để soạn phần còn lại.`;
+    }
+    return !kiemTraBuocTiep.ok && currentStep < 7 ? kiemTraBuocTiep.lyDo : undefined;
+  })();
+  const handleNavTamDung = () => {
+    if (isAnalyzingTopics) handlePauseAnalyzeTopics();
+    else if (isGeneratingQuestions) handlePauseGenerate();
+  };
+  const handleNavTiepTuc = () => {
+    if (analysisPaused) void handleAnalyzeTopics(false);
+    else if (genPaused) handleResumeGenerate();
+  };
+  const handleNavTiepTheo = () => {
+    if (!kiemTraBuocTiep.ok || currentStep >= 7) return;
+    if (currentStep === 2 && validationResult.tongCauMaTran === 0 && topics.length > 0) runAllocateMatrix();
+    setCurrentStep((currentStep + 1) as StepNumber);
+  };
+
   return (
-    <div className="space-y-5" data-testid="document-matrix-view">
+    <div className="space-y-5" data-testid="document-matrix-view" ref={rootRef}>
       {/* Header + 7-step interactive Stepper */}
       <section className="surface-card p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1220,19 +1491,35 @@ export function DocumentMatrixView({
         <nav aria-label="Tiến trình 7 bước" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
           {STEPS.map((item) => {
             const isActive = currentStep === item.step;
+            const isPassed = item.step < currentStep;
+            const labelWithoutNum = item.shortTitle.replace(/^\d+\.\s*/, '');
             return (
               <button
                 key={item.step}
                 type="button"
                 data-testid={`matrix-step-btn-${item.step}`}
+                aria-current={isActive ? 'step' : undefined}
                 onClick={() => setCurrentStep(item.step)}
-                className={`rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition-all cursor-pointer ${
+                className={`group flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-semibold transition-all cursor-pointer ${
                   isActive
-                    ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:border-blue-300 hover:bg-blue-50/50'
+                    ? 'border-brand bg-brand text-white shadow-sm shadow-blue-600/20'
+                    : isPassed
+                      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50'
+                      : 'border-line bg-slate-50/90 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-900'
                 }`}
               >
-                <span className="block truncate">{item.shortTitle}</span>
+                <span
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold tabular-nums ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : isPassed
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200/80 text-slate-600 group-hover:bg-blue-100 group-hover:text-blue-700'
+                  }`}
+                >
+                  {item.step}
+                </span>
+                <span className="min-w-0 truncate">{labelWithoutNum}</span>
               </button>
             );
           })}
@@ -2918,7 +3205,7 @@ export function DocumentMatrixView({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
                   <input
                     type="checkbox"
@@ -2929,39 +3216,102 @@ export function DocumentMatrixView({
                   <span>Tự động gắn hình minh họa (Kho mẫu / TikZ)</span>
                 </label>
 
-                <button
-                  type="button"
-                  data-testid="step5-generate-btn"
-                  disabled={
-                    isGeneratingQuestions ||
-                    matrixValidationErrors.length > 0 ||
-                    !validationResult.hopLe
-                  }
-                  onClick={() => void handleGenerateQuestionsFromMatrix()}
-                  className="btn-primary px-4 py-2.5 text-xs sm:text-sm cursor-pointer"
-                >
+                <div className="flex flex-wrap items-center gap-2">
                   {isGeneratingQuestions ? (
+                    <button
+                      type="button"
+                      data-testid="step5-stop-btn"
+                      onClick={handleStopGeneratingQuestions}
+                      className="btn-danger-ghost px-4 py-2 text-xs sm:text-sm cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                      Dừng
+                    </button>
+                  ) : questions.length > 0 && remainingQuestionCount > 0 ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      Đang soạn đề...
+                      <button
+                        type="button"
+                        data-testid="step5-resume-btn"
+                        disabled={
+                          matrixValidationErrors.length > 0 || !validationResult.hopLe
+                        }
+                        onClick={() =>
+                          void handleGenerateQuestionsFromMatrix(undefined, true)
+                        }
+                        className="btn-primary px-4 py-2.5 text-xs sm:text-sm cursor-pointer"
+                      >
+                        <Sparkles className="w-4 h-4" aria-hidden="true" />
+                        Soạn tiếp ({remainingQuestionCount} câu)
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="step5-generate-btn"
+                        disabled={
+                          matrixValidationErrors.length > 0 || !validationResult.hopLe
+                        }
+                        onClick={() =>
+                          void handleGenerateQuestionsFromMatrix(undefined, false)
+                        }
+                        className="btn-secondary px-3.5 py-2.5 text-xs sm:text-sm cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        Soạn lại toàn bộ
+                      </button>
                     </>
                   ) : (
-                    <>
+                    <button
+                      type="button"
+                      data-testid="step5-generate-btn"
+                      disabled={
+                        matrixValidationErrors.length > 0 || !validationResult.hopLe
+                      }
+                      onClick={() =>
+                        void handleGenerateQuestionsFromMatrix(undefined, false)
+                      }
+                      className="btn-primary px-4 py-2.5 text-xs sm:text-sm cursor-pointer"
+                    >
                       <Sparkles className="w-4 h-4" aria-hidden="true" />
                       Tạo đề từ ma trận
-                    </>
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
               {isGeneratingQuestions && (
                 <div
                   role="status"
-                  className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-900 flex items-center gap-2"
+                  data-testid="step5-progress-banner"
+                  className="md:col-span-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-3 text-xs text-blue-900 space-y-2"
                 >
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-600" aria-hidden="true" />
-                  <span>
-                    Đang soạn đề theo từng nhóm nhỏ để đảm bảo ổn định kết nối, kiểm tra phạm vi và gắn hình minh họa (bộ 21 câu mất khoảng 25–60 giây)...
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 font-semibold">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-600" aria-hidden="true" />
+                      {generationProgress?.message ||
+                        'Đang soạn đề theo từng lô nhỏ để đảm bảo ổn định kết nối...'}
+                    </span>
+                    <span className="tabular-nums font-bold text-blue-800">
+                      {generationProgress?.doneQuestions ?? questions.length}/
+                      {generationProgress?.totalQuestions ?? validationResult.tongCauMaTran} câu
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-blue-100">
+                    <div
+                      className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((generationProgress?.doneQuestions ?? questions.length) /
+                              Math.max(
+                                1,
+                                generationProgress?.totalQuestions ??
+                                  validationResult.tongCauMaTran,
+                              )) *
+                              100,
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -3000,6 +3350,7 @@ export function DocumentMatrixView({
                   onSave={onUpdateQuestion}
                   onDelete={onDeleteQuestion}
                   onSaveTemplateToBank={onSaveTemplateToBank}
+                  doiCau={doiCauTaiLieu}
                 />
               ))}
             </div>
@@ -3189,6 +3540,7 @@ export function DocumentMatrixView({
                       onSave={onUpdateQuestion}
                       onDelete={onDeleteQuestion}
                       onSaveTemplateToBank={onSaveTemplateToBank}
+                      doiCau={doiCauTaiLieu}
                     />
                   </div>
                 );
@@ -3219,6 +3571,15 @@ export function DocumentMatrixView({
             />
           )}
 
+          {questions.length > 0 && (
+            <ExamLintPanel
+              cauHoi={questions}
+              panelId="step7-exam-lint-panel"
+              onSua={(_id, cauMoi) => onUpdateQuestion(cauMoi)}
+              onSuaTatCa={(ds) => onApplyQuestions(ds)}
+            />
+          )}
+
           <div className="surface-card p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
               <div>
@@ -3230,17 +3591,32 @@ export function DocumentMatrixView({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {questions.length > 0 && lintSummary.loi === 0 && lintSummary.canhBao > 0 && (
+                  <span className="text-xs font-medium text-amber-800 whitespace-nowrap tabular-nums">
+                    Còn {lintSummary.canhBao} cảnh báo
+                  </span>
+                )}
+                <PrintPreflightPopover
+                  cauHoi={questions}
+                  extraTemplates={extraTemplates}
+                />
+                <button
+                  type="button"
+                  data-testid="step7-open-dossier-btn"
+                  disabled={questions.length === 0 || isRunningQualityGate}
+                  onClick={() => setDossierOpen(true)}
+                  className="btn-secondary px-3.5 py-2 text-xs cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-brand" aria-hidden="true" />
+                  Xuất hồ sơ đề (CV 7991)
+                </button>
                 <button
                   type="button"
                   data-testid="step7-download-word-btn"
                   disabled={!effectiveQualityReport.datChuanXuat || isRunningQualityGate}
                   onClick={() => {
                     if (!effectiveQualityReport.datChuanXuat) return;
-                    if (onConfirmYellowExport) {
-                      onConfirmYellowExport(handleDownloadWordBundle);
-                    } else {
-                      handleDownloadWordBundle();
-                    }
+                    runExportWithLintGuard((ds) => handleDownloadWordBundle(ds));
                   }}
                   className="btn-primary px-4 py-2 text-xs cursor-pointer"
                 >
@@ -3270,9 +3646,9 @@ export function DocumentMatrixView({
                   disabled={!effectiveQualityReport.datChuanXuat || isRunningQualityGate || questions.length === 0}
                   onClick={() => {
                     if (!effectiveQualityReport.datChuanXuat || questions.length === 0) return;
-                    const doExport = () => {
+                    runExportWithLintGuard((ds) => {
                       const tex = xuatDanhSachCauHoiTexHoanChinh(
-                        questions,
+                        ds,
                         exportTitle,
                         extraTemplates,
                         effectiveStylePrefs.mode === 'solution',
@@ -3284,27 +3660,33 @@ export function DocumentMatrixView({
                         tex,
                         `de-thi-${effectiveStylePrefs.theme}-${effectiveStylePrefs.mode}.tex`,
                       );
-                    };
-                    if (onConfirmYellowExport) {
-                      onConfirmYellowExport(doExport);
-                    } else {
-                      doExport();
-                    }
+                    });
                   }}
                   className="btn-secondary px-3.5 py-2 text-xs cursor-pointer"
                 >
                   <FileCode2 className="w-4 h-4 text-blue-600" aria-hidden="true" />
                   Tải .tex
                 </button>
+                <ExamDossierModal
+                  open={dossierOpen}
+                  onClose={() => setDossierOpen(false)}
+                  cauHoi={questions}
+                  mon={monHienTai}
+                  lop={lopHienTai}
+                  phanCauTruc={phanCauTruc}
+                  soMucDo={soMucDo}
+                  chuDeList={topics}
+                  rows={syncedMatrixRows}
+                />
                 <button
                   type="button"
                   data-testid="step7-open-overleaf-btn"
                   disabled={!effectiveQualityReport.datChuanXuat || isRunningQualityGate || questions.length === 0}
                   onClick={() => {
                     if (!effectiveQualityReport.datChuanXuat || questions.length === 0) return;
-                    const doExport = () => {
+                    runExportWithLintGuard((ds) => {
                       const tex = xuatDanhSachCauHoiTexHoanChinh(
-                        questions,
+                        ds,
                         exportTitle,
                         extraTemplates,
                         effectiveStylePrefs.mode === 'solution',
@@ -3313,12 +3695,7 @@ export function DocumentMatrixView({
                         phanCauTruc,
                       );
                       moDuAnTrongOverleaf([{ name: 'main.tex', content: tex }]);
-                    };
-                    if (onConfirmYellowExport) {
-                      onConfirmYellowExport(doExport);
-                    } else {
-                      doExport();
-                    }
+                    });
                   }}
                   className="btn-overleaf px-3.5 py-2 text-xs cursor-pointer"
                 >
@@ -3641,6 +4018,61 @@ export function DocumentMatrixView({
           </div>
         </section>
       )}
+
+      <LintExportConfirmModal
+        open={pendingLintExport !== null}
+        errorCount={pendingLintExport?.errorCount ?? 0}
+        onCancel={() => setPendingLintExport(null)}
+        onViewErrors={() => {
+          setPendingLintExport(null);
+          document
+            .getElementById('step7-exam-lint-panel')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+        onFixAndExport={() => {
+          const pending = pendingLintExport;
+          setPendingLintExport(null);
+          if (!pending) return;
+          const fixedList = questions.map((q) => tuSuaCauHoiAnToan(q).cau);
+          onApplyQuestions(fixedList);
+          const run = () => pending.action(fixedList);
+          if (onConfirmYellowExport) {
+            onConfirmYellowExport(run);
+          } else {
+            run();
+          }
+        }}
+        onExportAnyway={() => {
+          const pending = pendingLintExport;
+          setPendingLintExport(null);
+          if (!pending) return;
+          const run = () => pending.action(questions);
+          if (onConfirmYellowExport) {
+            onConfirmYellowExport(run);
+          } else {
+            run();
+          }
+        }}
+      />
+      <WizardNavBar
+        buoc={currentStep}
+        tongBuoc={STEPS.length}
+        tenBuocTruoc={tenBuoc(currentStep - 1)}
+        tenBuocSau={tenBuoc(currentStep + 1)}
+        onQuayLai={() => currentStep > 1 && setCurrentStep((currentStep - 1) as StepNumber)}
+        onTiepTheo={handleNavTiepTheo}
+        tiepTheoTat={!kiemTraBuocTiep.ok}
+        lyDoChuaTiep={!kiemTraBuocTiep.ok && currentStep < 7 ? kiemTraBuocTiep.lyDo : undefined}
+        tamDung={{
+          kha: dangChayBatKy,
+          dangChay: dangChayBatKy,
+          daTamDung: daTamDungBatKy,
+          trangThai: trangThaiNav,
+          lyDoTat: 'Chưa có tác vụ nào đang chạy (phân tích tài liệu hoặc soạn đề) để tạm dừng.',
+          onTamDung: handleNavTamDung,
+          onTiepTuc: handleNavTiepTuc,
+        }}
+      />
     </div>
   );
 }

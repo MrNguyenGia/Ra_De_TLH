@@ -77,9 +77,19 @@ import {
   type BatchIndependentItemResult,
 } from './src/utils/verifyBatch.ts';
 import { chuanHoaTexPackages, lamSachMaTikZ } from './src/utils/tikzHelpers.ts';
+import { lamSachVanBanPrompt, STYLE_MAX_PROMPT_CHARS } from './src/utils/styleProfile.ts';
+import {
+  chuanHoaKetQuaRedTeam,
+  LOAI_PHAT_HIEN_RED_TEAM,
+  RED_TEAM_MAX_QUESTIONS,
+  RED_TEAM_SYSTEM_INSTRUCTION,
+  taoPromptRedTeam,
+  type CauGuiRedTeam,
+} from './src/utils/redTeam.ts';
 import {
   buildScopePromptBlock,
   findLessonById,
+  getAllLessonsForGrade,
   getAllowedTagsForLessons,
   resolveSelectedLessons,
 } from './src/utils/curriculumCatalog.ts';
@@ -89,7 +99,12 @@ import {
   getFigureLibraryCheckTemplates,
   renderFigureSafe,
 } from './src/utils/figureCheckAdapter.ts';
-import { forLesson as figureLibraryForLesson } from './src/lib/figureLibrary.js';
+import { REG as figureLibraryREG, forLesson as figureLibraryForLesson } from './src/lib/figureLibrary.js';
+import { dongBoVaoKho, type MauHinhNguoiDung, type RegEntry } from './src/utils/customFigure.ts';
+import { napHinh, type GoiGemini, type YeuCauNap } from './src/utils/figureImport.ts';
+import { metaTuDauDe, nhapDe, type AnhNhap, type GoiGeminiNhieuAnh } from './src/utils/examImport.ts';
+import { kiemTraYeuCauVeLai, veLaiHinh as veLaiHinhTuAnh } from './src/utils/figureRedraw.ts';
+import { deXuatDapAn, kiemTraYeuCauDeXuat, TOI_DA_ANH_MOI_CAU, type CauCanDapAn } from './src/utils/answerSuggest.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -156,6 +171,9 @@ async function generateJsonWithGemini(
     model?: string;
     signal?: AbortSignal;
     useFallbackOnTransient?: boolean;
+    /** Số lần thử lại khi quá tải/Timeout trên mỗi model (mặc định 2). */
+    maxTransientRetries?: number;
+    stream?: boolean;
   },
 ): Promise<string> {
   const primaryModel = options?.model?.trim() || 'gemini-4-hydrogen';
@@ -180,6 +198,27 @@ async function generateJsonWithGemini(
       };
       if (modelName === 'gemini-4-hydrogen') {
         config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      } else if (modelName === 'gemini-3.5-flash-lite' && options?.stream) {
+        config.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+      }
+      if (options?.signal) {
+        config.abortSignal = options.signal;
+      }
+      if (options?.stream) {
+        const stream = await ai.models.generateContentStream({
+          model: modelName,
+          contents,
+          config,
+        });
+        let fullText = '';
+        for await (const chunkItem of stream) {
+          if (options?.signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          const piece = typeof chunkItem?.text === 'string' ? chunkItem.text : '';
+          if (piece) fullText += piece;
+        }
+        return fullText.trim();
       }
       const response = await ai.models.generateContent({
         model: modelName,
@@ -187,7 +226,7 @@ async function generateJsonWithGemini(
         config,
       });
       return (response.text ?? '').trim();
-    }, options?.signal);
+    }, options?.signal, { maxTransientRetries: options?.maxTransientRetries });
   };
 
   try {
@@ -330,6 +369,13 @@ function buildMultimodalDocumentParts(
   return { parts };
 }
 
+// Mẫu hình do giáo viên nạp (Bước 4j) nằm ở trình duyệt; mỗi yêu cầu gửi kèm mauNguoiDung để kho phía máy chủ khớp với kho phía trình duyệt.
+function dongBoMauNguoiDungTuBody(body: unknown): void {
+  const raw = (body as { mauNguoiDung?: unknown } | null | undefined)?.mauNguoiDung;
+  if (!Array.isArray(raw)) return;
+  dongBoVaoKho(figureLibraryREG as unknown as Record<string, RegEntry>, raw as MauHinhNguoiDung[]);
+}
+
 function parseExtraTemplates(raw: unknown): MauHinh[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -441,6 +487,9 @@ async function kiemTraVaSuaPhamViBaiHoc(
     customTopic?: string;
     extraTemplates: MauHinh[];
     tuDongGanHinh: boolean;
+    signal?: AbortSignal;
+    maxRetries?: number;
+    stream?: boolean;
   },
 ): Promise<unknown> {
   if (!Array.isArray(rawList) || rawList.length === 0) return rawList;
@@ -461,8 +510,9 @@ async function kiemTraVaSuaPhamViBaiHoc(
   );
   const allowedTags = getAllowedTagsForLessons(selectedIds, ctx.mon);
 
-  const MAX_SCOPE_RETRIES = 2;
+  const MAX_SCOPE_RETRIES = Math.max(0, ctx.maxRetries ?? 2);
   for (let attempt = 0; attempt < MAX_SCOPE_RETRIES; attempt++) {
+    if (ctx.signal?.aborted) break;
     const outOfScopeIndices: number[] = [];
     workingList.forEach((item, idx) => {
       const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
@@ -563,6 +613,7 @@ async function kiemTraVaSuaPhamViBaiHoc(
               ],
             },
           },
+          { signal: ctx.signal, stream: ctx.stream },
         )) || '[]';
 
       const parsed = JSON.parse(rawRegen);
@@ -597,6 +648,11 @@ async function kiemTraVaSuaHinhSauKhiSinh(
   extraTemplates: MauHinh[],
   tuDongGanHinh: boolean,
   selectedLessonIds?: string[],
+  options?: {
+    signal?: AbortSignal;
+    maxRetries?: number;
+    stream?: boolean;
+  },
 ): Promise<unknown> {
   if (!Array.isArray(rawList) || rawList.length === 0) return rawList;
 
@@ -609,10 +665,11 @@ async function kiemTraVaSuaHinhSauKhiSinh(
       : undefined;
   const khoMauMoTa = taoMoTaKhoMauChoAI(mon, extraTemplates, selectedLessonIds);
   const figLibTemplates = getFigureLibraryCheckTemplates();
-  const MAX_REPAIRS = 2;
+  const MAX_REPAIRS = Math.max(0, options?.maxRetries ?? 2);
   const missingFigureRetried = new Set<number>();
 
   for (let attempt = 0; attempt < MAX_REPAIRS; attempt++) {
+    if (options?.signal?.aborted) break;
     const errors = kiemTraDanhSachCauHoiSauSinh(
       workingList,
       extraTemplates,
@@ -748,6 +805,7 @@ async function kiemTraVaSuaHinhSauKhiSinh(
               required: ['index', 'noiDung', 'hinh'],
             },
           },
+          { signal: options?.signal, stream: options?.stream },
         )) || '[]';
 
       const repaired = JSON.parse(repairText);
@@ -780,10 +838,67 @@ async function kiemTraVaSuaHinhSauKhiSinh(
   return workingList;
 }
 
+const PARAM_TEMPLATE_PROMPT_BLOCK =
+  'Với câu bài tập định lượng, ngoài nội dung câu hãy trả thêm paramTemplate để máy tự đổi số liệu: dang; stemTemplate (đề bài có chỗ trống {ten_tham_so}, tên tham số chỉ gồm chữ cái, chữ số và dấu _); params [{name,min,max,step,decimals}]; constraints (danh sách biểu thức điều kiện, ví dụ "v0 < v"); answerExpr (biểu thức đáp án chỉ dùng + - * / ^ %, sqrt, abs, sin, cos, tan, sind, cosd, tand, log, log10, exp, pow, min, max, round, floor, ceil, hằng pi, e và tên tham số); answerDecimals; unit; distractors (ít nhất 3 biểu thức mô phỏng lỗi sai thường gặp: quên đổi đơn vị, nhầm công thức, thiếu hệ số 1/2...); solutionTemplate (lời giải, dùng {ten_tham_so}, {ketqua}, {unit}); figureBinding (ánh xạ tham số sang params của mẫu hình trong kho nếu câu có hình: "{h}" lấy số, "=2*h" biểu thức, "{h} m" chuỗi). Câu trả lời ngắn: đáp án tối đa 4 ký tự kể cả dấu - và dấu phẩy. KHÔNG dùng code JavaScript, KHÔNG dùng dấu chấm truy cập thuộc tính hay chỉ số mảng.';
+
+const PARAM_TEMPLATE_SCHEMA = {
+  type: Type.OBJECT,
+  description:
+    'Tùy chọn (chỉ trả cho câu bài tập định lượng nhieu_lua_chon hoặc tra_loi_ngan). Để máy tự đổi số liệu và tính đáp án bằng code.',
+  properties: {
+    dang: {
+      type: Type.STRING,
+      description: 'nhieu_lua_chon hoặc tra_loi_ngan',
+    },
+    stemTemplate: {
+      type: Type.STRING,
+      description: 'Đề bài có chỗ trống {ten_tham_so}',
+    },
+    params: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING },
+          min: { type: Type.NUMBER },
+          max: { type: Type.NUMBER },
+          step: { type: Type.NUMBER },
+          decimals: { type: Type.NUMBER },
+        },
+        required: ['name', 'min', 'max'],
+      },
+    },
+    constraints: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    answerExpr: { type: Type.STRING },
+    answerDecimals: { type: Type.NUMBER },
+    unit: { type: Type.STRING },
+    distractors: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    optionTemplate: { type: Type.STRING },
+    solutionTemplate: { type: Type.STRING },
+    figureBindingJson: {
+      type: Type.STRING,
+      description:
+        'Chuỗi JSON biểu diễn figureBinding (ánh xạ tên tham số mẫu hình sang "{h}", "=2*h" hoặc "{h} m"), để "{}" nếu không có hình.',
+    },
+    maxChars: { type: Type.NUMBER },
+  },
+  required: ['dang', 'stemTemplate', 'params', 'answerExpr'],
+};
+
 function buildPrompt(
-  config: CauHinhTaoDe,
+  config: CauHinhTaoDe & { phongCach?: string },
   extraTemplates: MauHinh[] = [],
 ): string {
+  const safeStyle =
+    typeof config.phongCach === 'string' && config.phongCach.trim()
+      ? lamSachVanBanPrompt(config.phongCach).slice(0, STYLE_MAX_PROMPT_CHARS)
+      : '';
   const scopeBlock = buildScopePromptBlock(
     config.selectedLessonIds,
     config.mon,
@@ -817,10 +932,12 @@ function buildPrompt(
     '',
     `Phân bố câu hỏi vào các mức độ nhận thức được chọn: ${config.mucDoDuocChon.join(', ')}.`,
     '',
-    'Quy tắc viết công thức (hiển thị bằng KaTeX + mhchem):',
-    '- Đặt công thức toán học trong $...$ (inline) hoặc $$...$$ (display).',
+    'Quy tắc viết công thức (hiển thị bằng KaTeX + mhchem và xuất XeLaTeX):',
+    '- MỌI công thức, ký hiệu vật lí/toán học có lệnh LaTeX (như \\vec, \\frac, \\mu, \\sqrt, chỉ số dưới, số mũ) ở CẢ đề bài (noiDung), TỪNG phương án (phuongAn), đáp án (dapAn) và lời giải (loiGiai) BẮT BUỘC đặt trong $...$ (inline) hoặc $$...$$ (display). Ví dụ đúng: "$\\vec{a} = \\frac{\\vec{F}}{m}$", "$F_{\\mathrm{ms}} = \\mu_t N$". TUYỆT ĐỐI không viết \\vec, \\frac, \\mu hay F_ms trần ngoài dấu $...$.',
     '- Với công thức hóa học hoặc phương trình hóa học, BẮT BUỘC dùng \\ce{...} bên trong $...$, ví dụ: $\\ce{H2SO4}$, $\\ce{Fe + 2HCl -> FeCl2 + H2 ^}$.',
     '- Lời giải (loiGiai) phải trình bày rõ ràng, từng bước, súc tích, đúng kiến thức GDPT 2018 Việt Nam. TUYỆT ĐỐI không viết lời nháp hay tự chỉnh sửa trong lời giải (không dùng các từ như "chờ đã", "khoan", "đợi chút", "xin lỗi", "kiểm tra lại", "hãy giả sử", "sửa lại đề").',
+    '- Với câu nhieu_lua_chon và dung_sai: trong trường saiLam (tùy chọn), với mỗi phương án SAI (chỉ số 0..3), ghi một câu ngắn ≤ 80 ký tự nêu sai lầm điển hình của học sinh dẫn tới phương án đó.',
+    safeStyle ? `\n${safeStyle}` : '',
     '',
     taoHuongDanHinhChoAI(
       config.mon,
@@ -829,6 +946,8 @@ function buildPrompt(
       allowedTags,
       config.selectedLessonIds,
     ),
+    '',
+    PARAM_TEMPLATE_PROMPT_BLOCK,
   ]
     .filter((s) => s !== undefined)
     .join('\n');
@@ -1518,9 +1637,109 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/queue-status', (_req, res) => {
+    res.json(geminiQueue.getStatus());
+  });
+
+  app.post('/api/red-team', async (req, res) => {
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    });
+
+    try {
+      const body = req.body as { cauHoi?: unknown };
+      if (!body || !Array.isArray(body.cauHoi) || body.cauHoi.length === 0) {
+        res.status(400).json({ error: 'Danh sách câu hỏi cần đọc soát đang trống.' });
+        return;
+      }
+
+      const rawItems = body.cauHoi.slice(0, RED_TEAM_MAX_QUESTIONS);
+      const safeQuestions: CauGuiRedTeam[] = [];
+      const validIds = new Set<string>();
+
+      for (const item of rawItems) {
+        if (!item || typeof item !== 'object') continue;
+        const obj = item as Record<string, unknown>;
+        const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+        const noiDung = typeof obj.noiDung === 'string' ? obj.noiDung.trim() : '';
+        if (!id || !noiDung) continue;
+        validIds.add(id);
+        safeQuestions.push({
+          id,
+          dang: typeof obj.dang === 'string' ? obj.dang.trim() : 'nhieu_lua_chon',
+          noiDung,
+          phuongAn: Array.isArray(obj.phuongAn)
+            ? obj.phuongAn.slice(0, 4).map((p) => String(p ?? ''))
+            : [],
+          dapAn: typeof obj.dapAn === 'string' ? obj.dapAn.trim() : '',
+        });
+      }
+
+      if (safeQuestions.length === 0) {
+        res.status(400).json({ error: 'Không có câu hỏi hợp lệ để đọc soát.' });
+        return;
+      }
+
+      const ai = getGeminiClient(90000);
+      const rawJson = (
+        await generateJsonWithGemini(
+          ai,
+          taoPromptRedTeam(safeQuestions),
+          RED_TEAM_SYSTEM_INSTRUCTION,
+          {
+            type: Type.OBJECT,
+            properties: {
+              phatHien: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    cauId: { type: Type.STRING },
+                    loai: {
+                      type: Type.STRING,
+                      enum: [...LOAI_PHAT_HIEN_RED_TEAM],
+                    },
+                    moTa: { type: Type.STRING },
+                  },
+                  required: ['cauId', 'loai', 'moTa'],
+                },
+              },
+            },
+            required: ['phatHien'],
+          },
+          { signal: abortController.signal },
+        )
+      ) || '{"phatHien":[]}';
+
+      let parsed: unknown = { phatHien: [] };
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        parsed = { phatHien: [] };
+      }
+
+      res.json({
+        phatHien: chuanHoaKetQuaRedTeam(parsed, validIds),
+      });
+    } catch (err) {
+      if (abortController.signal.aborted) return;
+      const { httpStatus, message } = formatGeminiErrorResponse(
+        err,
+        'Không thể chạy đọc soát đề lúc này. Vui lòng thử lại.',
+      );
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+
   app.post('/api/generate-questions', async (req, res) => {
     try {
-      const body = req.body as CauHinhTaoDe & { mauTuyChinh?: MauHinhLuuTru[] };
+      const body = req.body as CauHinhTaoDe & {
+        mauTuyChinh?: MauHinhLuuTru[];
+        phongCach?: string;
+      };
       const monHopLe: MonHoc[] = ['Toán', 'Vật lí', 'Hóa học'];
       if (!body || !monHopLe.includes(body.mon)) {
         res.status(400).json({ error: 'Môn học không hợp lệ.' });
@@ -1533,6 +1752,7 @@ async function startServer() {
         return;
       }
 
+      dongBoMauNguoiDungTuBody(body);
       const extraTemplates: MauHinh[] = Array.isArray(body.mauTuyChinh)
         ? body.mauTuyChinh
             .filter(
@@ -1586,6 +1806,18 @@ async function startServer() {
         loiGiai: {
           type: Type.STRING,
           description: 'Lời giải chi tiết từng bước',
+        },
+        saiLam: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              chiSo: { type: Type.INTEGER },
+              moTa: { type: Type.STRING },
+            },
+            required: ['chiSo', 'moTa'],
+          },
+          description: 'Với mỗi phương án SAI (chiSo 0..3), ghi một câu ngắn ≤ 80 ký tự nêu sai lầm điển hình dẫn tới phương án đó; để [] nếu không áp dụng',
         },
         equations: {
           type: Type.ARRAY,
@@ -1698,6 +1930,7 @@ async function startServer() {
             'moTaHinh',
           ],
         },
+        paramTemplate: PARAM_TEMPLATE_SCHEMA,
       },
       required: [
         'dang',
@@ -1943,6 +2176,367 @@ async function startServer() {
     }
   });
 
+  // Bước 4j: nạp hình vào kho mẫu từ mô tả, mã TikZ có sẵn hoặc ảnh. Không ghi nhật ký nội dung ảnh hay mô tả.
+  app.post('/api/figure-import', async (req, res) => {
+    try {
+      const body = req.body as {
+        che?: unknown;
+        mon?: unknown;
+        moTa?: unknown;
+        maTikZ?: unknown;
+        tenGoiY?: unknown;
+        existingIds?: unknown;
+        anh?: { mimeType?: unknown; data?: unknown };
+      };
+      const che = body?.che;
+      if (che !== 'mo_ta' && che !== 'ma_tikz' && che !== 'hinh_anh') {
+        res.status(400).json({ error: 'Chế độ nạp hình không hợp lệ.' });
+        return;
+      }
+      const mon: MonHoc = body.mon === 'Toán' || body.mon === 'Hóa học' ? body.mon : 'Vật lí';
+      const anh =
+        che === 'hinh_anh' &&
+        body.anh &&
+        typeof body.anh.mimeType === 'string' &&
+        typeof body.anh.data === 'string'
+          ? { mimeType: body.anh.mimeType, data: body.anh.data }
+          : undefined;
+      const baiHopLe =
+        mon === 'Vật lí'
+          ? ['Lớp 10', 'Lớp 11', 'Lớp 12'].flatMap((lop) =>
+              getAllLessonsForGrade('Vật lí', lop).map((l) => ({ id: l.id, title: l.lesson.title })),
+            )
+          : undefined;
+      const existingIds = Array.isArray(body.existingIds)
+        ? body.existingIds.filter((x): x is string => typeof x === 'string')
+        : undefined;
+      const yeuCau: YeuCauNap = {
+        che,
+        mon,
+        moTa: typeof body.moTa === 'string' ? body.moTa : undefined,
+        maTikZ: typeof body.maTikZ === 'string' ? body.maTikZ : undefined,
+        tenGoiY: typeof body.tenGoiY === 'string' ? body.tenGoiY : undefined,
+        anh,
+        baiHopLe,
+        existingIds,
+      };
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableFinished) {
+          abortController.abort();
+        }
+      });
+      const ai = getGeminiClient(45000);
+      const goi: GoiGemini = async ({ system, user, schema, anh: image }) => {
+        const parts: GeminiContentPart[] = [{ text: user }];
+        if (image) parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+        return (
+          (await generateJsonWithGemini(ai, { parts }, system, schema, {
+            signal: abortController.signal,
+          })) || '{}'
+        );
+      };
+      const result = await napHinh(yeuCau, goi);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof DailyQuotaError || isDailyQuota(err)) {
+        res.status(429).json({
+          dailyQuotaExhausted: true,
+          error: 'Đã hết hạn mức trong ngày. Vui lòng thử lại sau hoặc dùng "Lưu nguyên bản, không dùng AI" cho mã TikZ.',
+        });
+        return;
+      }
+      const { httpStatus, message } = formatGeminiErrorResponse(
+        err,
+        'Không thể nạp hình bằng Gemini API.',
+      );
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+
+  function createClientAbortController(res: express.Response): AbortController {
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    });
+    return abortController;
+  }
+
+  // Bước 7: nhập đề có sẵn (Word/PDF có chữ đã được trình duyệt đọc thành văn bản; ảnh chụp gửi lên để AI chép lại).
+  // Không ghi nhật ký nội dung đề. Không chạy bước kiểm định AI (tier 3) để không tốn thêm lượt Gemini.
+  app.post('/api/exam-import', async (req, res) => {
+    try {
+      const body = req.body as {
+        mon?: unknown;
+        text?: unknown;
+        tenFile?: unknown;
+        cheDo?: unknown;
+        toiDaLanGoi?: unknown;
+        veLaiHinh?: unknown;
+        toiDaLanHinh?: unknown;
+        rateLimitPerMinute?: number;
+        anhHinh?: unknown;
+        trangAnh?: unknown;
+        mauTuyChinh?: MauHinhLuuTru[];
+      };
+      const mon: MonHoc = body?.mon === 'Toán' || body?.mon === 'Hóa học' ? body.mon : 'Vật lí';
+      // Giữ nguyên vị trí (null cho ảnh hỏng) vì chỉ số ảnh khớp với ⟦HÌNH k⟧ trong văn bản.
+      const docAnh = (v: unknown, toiDa: number): Array<AnhNhap | null> =>
+        Array.isArray(v)
+          ? v.slice(0, toiDa).map((a) =>
+              a &&
+              typeof (a as AnhNhap).mimeType === 'string' &&
+              typeof (a as AnhNhap).data === 'string'
+                ? { mimeType: (a as AnhNhap).mimeType, data: (a as AnhNhap).data }
+                : null,
+            )
+          : [];
+      const text = typeof body?.text === 'string' ? body.text.slice(0, 400000) : '';
+      const tenFile =
+        typeof body?.tenFile === 'string'
+          ? body.tenFile.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80)
+          : undefined;
+      const extraTemplates: MauHinh[] = Array.isArray(body?.mauTuyChinh)
+        ? body.mauTuyChinh
+            .filter((m) => m && typeof m.ma === 'string' && typeof m.ten === 'string' && typeof m.maTikZ === 'string')
+            .map(chuyenMauLuuTruThanhMauHinh)
+        : [];
+
+      updateGeminiQueueRateLimit(body?.rateLimitPerMinute);
+      const abortController = createClientAbortController(res);
+      // Nhập đề gồm nhiều lượt Gemini trong một yêu cầu: mỗi lượt tối đa 70 giây (ảnh: 100 giây), không tự thử lại lâu;
+      // nhapDe tự giữ bản máy đọc cho lô nào lỗi và có ngân sách thời gian tổng, nên yêu cầu luôn kết thúc.
+      const aiChu = getGeminiClient(70000);
+      const aiAnh = getGeminiClient(100000);
+      const ai = aiChu;
+      const goi: GoiGeminiNhieuAnh = async ({ system, user, schema, anh }) => {
+        const parts: GeminiContentPart[] = [{ text: user }];
+        for (const a of anh) parts.push({ inlineData: { mimeType: a.mimeType, data: a.data } });
+        return (
+          (await generateJsonWithGemini(anh.length > 0 ? aiAnh : aiChu, { parts }, system, schema, {
+            signal: abortController.signal,
+            maxTransientRetries: 1,
+          })) || '{}'
+        );
+      };
+      const kq = await nhapDe(
+        {
+          mon,
+          text,
+          anhHinh: docAnh(body?.anhHinh, 12),
+          trangAnh: docAnh(body?.trangAnh, 24).filter((a): a is AnhNhap => !!a),
+          cheDo: body?.cheDo === 'chi_ma' ? 'chi_ma' : 'tu_dong',
+          toiDaLanGoi: typeof body?.toiDaLanGoi === 'number' ? body.toiDaLanGoi : undefined,
+          // Mặc định KHÔNG vẽ hình trong yêu cầu nhập đề: giao diện vẽ từng hình qua /api/figure-redraw (có tiến độ, Dừng, thử lại).
+          veLaiHinh: body?.veLaiHinh === true,
+          toiDaLanHinh: typeof body?.toiDaLanHinh === 'number' ? body.toiDaLanHinh : undefined,
+        },
+        goi,
+        tenFile,
+      );
+      if (!kq.ok) {
+        res.status(422).json({ error: kq.errors.join(' '), canhBao: kq.canhBao });
+        return;
+      }
+
+      const rawQuestions = chuanHoaVaApDungChinhSachHinh(
+        chuanHoaDanhSachCauHoi(
+          kq.cau.map((c) => c.raw),
+          extraTemplates,
+        ),
+        undefined,
+      );
+      const gated = await chayCongChatLuongServer(ai, rawQuestions, {
+        mon,
+        extraTemplates,
+        tuDongGanHinh: false,
+        runAiTier: false,
+      });
+      const bao = kq.cau.map((c) => ({
+        so: c.so,
+        doTinCay: c.doTinCay,
+        ghiChu: c.ghiChu,
+        xuLy: c.xuLy,
+        trungThanh: c.trungThanh,
+        hinhGoc: c.hinhGoc,
+        canXem: c.canXem,
+        coHinh: c.coHinh,
+      }));
+      res.json({
+        questions: gated.questions,
+        bao,
+        dau: kq.dau,
+        meta: metaTuDauDe(kq.dau),
+        canhBao: kq.canhBao,
+        soLanGoi: kq.soLanGoi,
+        thongKe: kq.thongKe,
+        cheDo: kq.cheDo,
+        qualityReport: gated.report,
+      });
+    } catch (err) {
+      const { httpStatus, message } = formatGeminiErrorResponse(
+        err,
+        'Không thể nhập đề bằng Gemini API.',
+      );
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+
+  // Bước 7b: "Nạp hình" cho một câu: AI đọc ảnh (ảnh gốc hoặc ảnh thầy cô chọn) rồi viết mã TikZ.
+  // Không ghi nhật ký nội dung câu hỏi/ảnh; đi qua hàng đợi 429 của giao diện như các lệnh Gemini khác.
+  app.post('/api/figure-redraw', async (req, res) => {
+    try {
+      const body = req.body as {
+        mon?: unknown;
+        anh?: unknown;
+        noiDungCau?: unknown;
+        phuongAn?: unknown;
+        goiY?: unknown;
+        maHienTai?: unknown;
+        chiDan?: unknown;
+        rateLimitPerMinute?: number;
+      };
+      const mon: MonHoc = body?.mon === 'Toán' || body?.mon === 'Hóa học' ? body.mon : 'Vật lí';
+      const anh: AnhNhap[] = Array.isArray(body?.anh)
+        ? body.anh
+            .slice(0, 4)
+            .filter(
+              (a): a is AnhNhap =>
+                !!a && typeof (a as AnhNhap).mimeType === 'string' && typeof (a as AnhNhap).data === 'string',
+            )
+            .map((a) => ({ mimeType: a.mimeType, data: a.data }))
+        : [];
+      const chuoi = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+      const yeuCau = {
+        mon,
+        anh,
+        noiDungCau: chuoi(body?.noiDungCau, 4000),
+        phuongAn: Array.isArray(body?.phuongAn)
+          ? body.phuongAn.filter((p): p is string => typeof p === 'string').slice(0, 8).map((p) => p.slice(0, 500))
+          : undefined,
+        goiY: chuoi(body?.goiY, 2000),
+        maHienTai: chuoi(body?.maHienTai, 20000),
+        chiDanViTri: chuoi(body?.chiDan, 500),
+      };
+      const loi = kiemTraYeuCauVeLai(yeuCau);
+      if (loi.length) {
+        res.status(422).json({ error: loi.join(' ') });
+        return;
+      }
+      updateGeminiQueueRateLimit(body?.rateLimitPerMinute);
+      const abortController = createClientAbortController(res);
+      // Hình phức tạp có thể mất lâu: cho 100 giây mỗi lượt, tối đa 1 lần thử lại khi quá tải, không đổi sang model dự phòng
+      // (tránh một yêu cầu kéo dài nhiều phút); lỗi thì trả về ngay để giao diện cho thầy cô thử lại từng hình.
+      const ai = getGeminiClient(100000);
+      const goi: GoiGeminiNhieuAnh = async ({ system, user, schema, anh: danhSachAnh }) => {
+        const parts: GeminiContentPart[] = [{ text: user }];
+        for (const a of danhSachAnh) parts.push({ inlineData: { mimeType: a.mimeType, data: a.data } });
+        return (
+          (await generateJsonWithGemini(ai, { parts }, system, schema, {
+            signal: abortController.signal,
+            maxTransientRetries: 1,
+            useFallbackOnTransient: false,
+          })) || '{}'
+        );
+      };
+      const kq = await veLaiHinhTuAnh(yeuCau, goi, { toiDaSuaLoi: 1, nganSachMs: 100000 });
+      if (!kq.ok || !kq.hinh) {
+        res.status(422).json({ error: kq.errors.join(' ') || 'AI chưa vẽ lại được hình.', canhBao: kq.canhBao });
+        return;
+      }
+      res.json({
+        hinh: kq.hinh,
+        phanTich: kq.phanTich,
+        doTinCay: kq.doTinCay,
+        canhBao: kq.canhBao,
+        soLanGoi: kq.soLanGoi,
+      });
+    } catch (err) {
+      const { httpStatus, message } = formatGeminiErrorResponse(err, 'Không thể vẽ lại hình bằng Gemini API.');
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+
+  // Bước 9: AI đề xuất đáp án cho câu của đề nhập thiếu đáp án (một lô ≤ 5 câu, giải hai lượt độc lập).
+  // Không ghi nhật ký nội dung câu hỏi/ảnh; đi qua hàng đợi 429 của giao diện như các lệnh Gemini khác.
+  app.post('/api/answer-suggest', async (req, res) => {
+    try {
+      const body = req.body as {
+        mon?: unknown;
+        cau?: unknown;
+        kiemChung?: unknown;
+        vietLoiGiai?: unknown;
+        rateLimitPerMinute?: number;
+      };
+      const mon: MonHoc = body?.mon === 'Toán' || body?.mon === 'Hóa học' ? body.mon : 'Vật lí';
+      const chuoi = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
+      const cau: CauCanDapAn[] = Array.isArray(body?.cau)
+        ? body.cau.slice(0, 12).map((c): CauCanDapAn => {
+            const o = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
+            const dang =
+              o.dang === 'dung_sai' || o.dang === 'tra_loi_ngan' || o.dang === 'tu_luan' ? o.dang : 'nhieu_lua_chon';
+            const anh: AnhNhap[] = Array.isArray(o.anh)
+              ? o.anh
+                  .slice(0, TOI_DA_ANH_MOI_CAU)
+                  .filter(
+                    (a): a is AnhNhap =>
+                      !!a && typeof (a as AnhNhap).mimeType === 'string' && typeof (a as AnhNhap).data === 'string',
+                  )
+                  .map((a) => ({ mimeType: a.mimeType, data: a.data }))
+              : [];
+            return {
+              so: typeof o.so === 'number' && Number.isFinite(o.so) ? Math.round(o.so) : 0,
+              dang,
+              noiDung: chuoi(o.noiDung, 4000),
+              phuongAn: Array.isArray(o.phuongAn)
+                ? o.phuongAn.filter((p): p is string => typeof p === 'string').slice(0, 4).map((p) => p.slice(0, 500))
+                : [],
+              ...(chuoi(o.moTaHinh, 1200) ? { moTaHinh: chuoi(o.moTaHinh, 1200) } : {}),
+              ...(chuoi(o.maTikZ, 3000) ? { maTikZ: chuoi(o.maTikZ, 3000) } : {}),
+              ...(anh.length ? { anh } : {}),
+            };
+          })
+        : [];
+      const yeuCau = {
+        mon,
+        cau,
+        kiemChung: body?.kiemChung !== false,
+        vietLoiGiai: body?.vietLoiGiai !== false,
+      };
+      const loi = kiemTraYeuCauDeXuat(yeuCau);
+      if (loi.length) {
+        res.status(422).json({ error: loi.join(' ') });
+        return;
+      }
+      updateGeminiQueueRateLimit(body?.rateLimitPerMinute);
+      const abortController = createClientAbortController(res);
+      // Hai lượt giải trong một yêu cầu: mỗi lượt tối đa 80 giây, không đổi model dự phòng; lượt 2 lỗi thì giữ lượt 1.
+      const ai = getGeminiClient(80000);
+      const goi: GoiGeminiNhieuAnh = async ({ system, user, schema, anh: danhSachAnh }) => {
+        const parts: GeminiContentPart[] = [{ text: user }];
+        for (const a of danhSachAnh) parts.push({ inlineData: { mimeType: a.mimeType, data: a.data } });
+        return (
+          (await generateJsonWithGemini(ai, { parts }, system, schema, {
+            signal: abortController.signal,
+            maxTransientRetries: 1,
+            useFallbackOnTransient: false,
+          })) || '{}'
+        );
+      };
+      const kq = await deXuatDapAn(yeuCau, goi);
+      if (!kq.ok) {
+        res.status(422).json({ error: kq.errors.join(' ') });
+        return;
+      }
+      res.json({ cau: kq.cau, canhBao: kq.canhBao, soLanGoi: kq.soLanGoi });
+    } catch (err) {
+      const { httpStatus, message } = formatGeminiErrorResponse(err, 'Không thể đề xuất đáp án bằng Gemini API.');
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+
   app.post('/api/verify-question', async (req, res) => {
     try {
       const body = req.body as {
@@ -2141,6 +2735,7 @@ async function startServer() {
         body.mon && ['Toán', 'Vật lí', 'Hóa học'].includes(body.mon)
           ? body.mon
           : 'Toán';
+      dongBoMauNguoiDungTuBody(body);
       const extraTemplates = parseExtraTemplates(body.mauTuyChinh);
       const tuDongGanHinh = body.tuDongGanHinh !== false;
       updateGeminiQueueRateLimit(body.rateLimitPerMinute);
@@ -2231,6 +2826,7 @@ async function startServer() {
       body?.mon && ['Toán', 'Vật lí', 'Hóa học'].includes(body.mon)
         ? body.mon
         : 'Toán';
+    dongBoMauNguoiDungTuBody(body);
     const extraTemplates = parseExtraTemplates(body?.mauTuyChinh);
     const tuDongGanHinh = body?.tuDongGanHinh !== false;
     const verifyModel =
@@ -2248,8 +2844,8 @@ async function startServer() {
       String(req.headers.accept || '').includes('text/event-stream');
 
     const abortController = new AbortController();
-    req.on('close', () => {
-      if (!res.writableEnded) {
+    res.on('close', () => {
+      if (!res.writableFinished) {
         abortController.abort();
       }
     });
@@ -2468,8 +3064,8 @@ async function startServer() {
       String(req.headers.accept || '').includes('text/event-stream');
 
     const abortController = new AbortController();
-    req.on('close', () => {
-      if (!res.writableEnded) {
+    res.on('close', () => {
+      if (!res.writableFinished) {
         abortController.abort();
       }
     });
@@ -2979,21 +3575,77 @@ async function startServer() {
   });
 
   app.post('/api/doc-generate-questions', async (req, res) => {
-    try {
-      const body = req.body as {
-        mon?: MonHoc;
-        lop?: string;
-        sources?: NguonTaiLieu[];
-        vanBanThem?: string;
-        yeuCauThem?: string;
-        topics?: ChuDeTaiLieu[];
-        plan?: KeHoachSinhCauHoi[];
-        cheDoBamTaiLieu?: CheDoBamTaiLieu;
-        tuDongGanHinh?: boolean;
-        mauTuyChinh?: MauHinhLuuTru[];
-        selectedLessonIds?: string[];
-      };
+    req.setTimeout(0);
+    res.setTimeout(0);
 
+    const body = req.body as {
+      mon?: MonHoc;
+      lop?: string;
+      sources?: NguonTaiLieu[];
+      vanBanThem?: string;
+      yeuCauThem?: string;
+      topics?: ChuDeTaiLieu[];
+      plan?: KeHoachSinhCauHoi[];
+      cheDoBamTaiLieu?: CheDoBamTaiLieu;
+      tuDongGanHinh?: boolean;
+      mauTuyChinh?: MauHinhLuuTru[];
+      selectedLessonIds?: string[];
+      phongCach?: string;
+      preferFastModel?: boolean;
+      skipAiRepair?: boolean;
+      stream?: boolean;
+    };
+
+    const wantsStream =
+      body?.stream === true ||
+      String(req.headers.accept || '').includes('text/event-stream');
+
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    });
+
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    const sendSse = (event: string, data: unknown) => {
+      if (!wantsStream || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const onWaitListener = (waitMs: number, reason: WaitReason) => {
+      sendSse('wait', { waitMs, reason });
+    };
+
+    if (wantsStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      pingTimer = setInterval(() => {
+        sendSse('ping', { ts: Date.now() });
+      }, 8_000);
+      waitListeners.add(onWaitListener);
+    }
+
+    const sendError = (
+      status: number,
+      error: string,
+      extra?: { retryAfterMs?: number; retryable?: boolean },
+    ) => {
+      if (wantsStream) {
+        sendSse('error', {
+          error,
+          status,
+          retryAfterMs: extra?.retryAfterMs,
+          retryable: extra?.retryable,
+        });
+        if (!res.writableEnded) res.end();
+      } else if (!res.headersSent) {
+        res.status(status).json({ error, ...extra });
+      }
+    };
+
+    try {
       const mon: MonHoc = body?.mon && ['Toán', 'Vật lí', 'Hóa học'].includes(body.mon)
         ? body.mon
         : 'Toán';
@@ -3001,10 +3653,17 @@ async function startServer() {
       const sources = Array.isArray(body?.sources) ? body.sources : [];
       const vanBanThem = typeof body?.vanBanThem === 'string' ? body.vanBanThem : '';
       const yeuCauThem = typeof body?.yeuCauThem === 'string' ? body.yeuCauThem.trim() : '';
+      const safeDocStyle =
+        typeof body?.phongCach === 'string' && body.phongCach.trim()
+          ? lamSachVanBanPrompt(body.phongCach).slice(0, STYLE_MAX_PROMPT_CHARS)
+          : '';
       const plan = Array.isArray(body?.plan) ? body.plan : [];
       const cheDo: CheDoBamTaiLieu =
         body?.cheDoBamTaiLieu === 'duoc_mo_rong' ? 'duoc_mo_rong' : 'chi_bam_tai_lieu';
       const tuDongGanHinh = Boolean(body?.tuDongGanHinh);
+      const preferFastModel = Boolean(body?.preferFastModel);
+      const skipAiRepair = Boolean(body?.skipAiRepair);
+      dongBoMauNguoiDungTuBody(body);
       const extraTemplates = parseExtraTemplates(body?.mauTuyChinh);
       const topics = Array.isArray(body?.topics) ? body.topics : [];
 
@@ -3017,13 +3676,13 @@ async function startServer() {
       );
 
       if (plan.length === 0) {
-        res.status(400).json({ error: 'Ma trận chưa có ô nào có số câu > 0 để soạn đề.' });
+        sendError(400, 'Ma trận chưa có ô nào có số câu > 0 để soạn đề.', { retryable: false });
         return;
       }
 
       const expectedTotal = plan.reduce((s, item) => s + Math.max(0, Number(item.soCau || 0)), 0);
       if (expectedTotal <= 0 || expectedTotal > 60) {
-        res.status(400).json({ error: 'Tổng số câu cần sinh phải từ 1 đến 60 câu.' });
+        sendError(400, 'Tổng số câu cần sinh phải từ 1 đến 60 câu.', { retryable: false });
         return;
       }
 
@@ -3097,6 +3756,7 @@ async function startServer() {
                 'moTaHinh',
               ],
             },
+            paramTemplate: PARAM_TEMPLATE_SCHEMA,
           },
           required: [
             'dang',
@@ -3114,16 +3774,26 @@ async function startServer() {
         },
       };
 
-      const ai = getGeminiClient(90000);
-      const planBatches = chiaKeHoachThanhNhom(plan, 7);
+      const ai = getGeminiClient(75_000);
+      const planBatches = chiaKeHoachThanhNhom(plan, 5);
       const combinedParsed: unknown[] = [];
+      const primaryModel = preferFastModel ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
 
       for (let bIdx = 0; bIdx < planBatches.length; bIdx++) {
+        if (abortController.signal.aborted) return;
         const batchPlan = planBatches[bIdx];
         const batchTotal = batchPlan.reduce(
           (s, item) => s + Math.max(0, Number(item.soCau || 0)),
           0,
         );
+        sendSse('status', {
+          phase: 'soan',
+          message:
+            planBatches.length > 1
+              ? `Đang soạn phần ${bIdx + 1}/${planBatches.length} (${batchTotal} câu)...`
+              : `Đang soạn ${batchTotal} câu hỏi mới...`,
+        });
+
         const batchPlanLines = batchPlan
           .map(
             (p, i) =>
@@ -3134,6 +3804,7 @@ async function startServer() {
         const batchPromptText = [
           `Hãy soạn ĐÚNG ${batchTotal} câu hỏi mới môn ${mon} - ${lop} dựa trên các tài liệu đã cung cấp (nếu có) và KẾ HOẠCH MA TRẬN sau${planBatches.length > 1 ? ` (lượt ${bIdx + 1}/${planBatches.length} của bộ đề ${expectedTotal} câu)` : ''}.`,
           yeuCauThem ? `Yêu cầu bổ sung của giáo viên: "${yeuCauThem}"` : '',
+          safeDocStyle ? `\n${safeDocStyle}` : '',
           scopeBlock ? `\n${scopeBlock}` : '',
           '',
           'KẾ HOẠCH MA TRẬN BẮT BUỘC (trả đúng số câu, dạng, mức độ, lessonId và maOMaTran cho từng ô):',
@@ -3155,9 +3826,12 @@ async function startServer() {
           '- dung_sai: phuongAn có 4 mệnh đề "a) ...", "b) ...", "c) ...", "d) ...", dapAn dạng "a: Đúng, b: Sai, c: Đúng, d: Sai".',
           '- tra_loi_ngan: phuongAn là [], dapAn là đáp số ngắn gọn.',
           '- tu_luan: phuongAn là [], dapAn là tóm tắt ý chính/đáp số.',
-          '- Công thức Toán đặt trong $...$, công thức Hóa dùng $\\ce{...}$.',
+          '- MỌI công thức/ký hiệu toán-lí (\\vec, \\frac, \\mu, \\sqrt, chỉ số dưới, số mũ) ở CẢ noiDung, TỪNG phần tử phuongAn, dapAn và loiGiai BẮT BUỘC đặt trong $...$ (ví dụ "$\\vec{a} = \\frac{\\vec{F}}{m}$", "$F_{\\mathrm{ms}} = \\mu_t N$"), TUYỆT ĐỐI không viết trần ngoài $...$. Công thức Hóa dùng $\\ce{...}$.',
+          '- Lời giải ngắn gọn, chính xác, súc tích.',
           '',
           taoHuongDanHinhChoAI(mon, extraTemplates, tuDongGanHinh, allowedTags, activeLessonIds),
+          '',
+          PARAM_TEMPLATE_PROMPT_BLOCK,
         ]
           .filter(Boolean)
           .join('\n');
@@ -3168,15 +3842,23 @@ async function startServer() {
             buildMultimodalDocumentParts(sources, vanBanThem, batchPromptText),
             'Bạn là chuyên gia soạn đề kiểm tra theo ma trận và đặc tả chuẩn GDPT 2018. Luôn sáng tác câu hỏi mới tương đương (không sao chép nguyên văn từ tài liệu), gắn đúng mã ô ma trận, đúng lessonId/lessonTitle/source SGK.',
             docQuestionSchema,
+            {
+              model: primaryModel,
+              signal: abortController.signal,
+              stream: true,
+              useFallbackOnTransient: true,
+            },
           )) || '[]';
 
         let batchParsed: unknown = [];
         try {
           batchParsed = JSON.parse(rawJson);
         } catch {
-          res.status(502).json({
-            error: `Phản hồi từ Gemini ở lượt ${bIdx + 1}/${planBatches.length} chưa đúng định dạng JSON. Vui lòng thử lại.`,
-          });
+          sendError(
+            502,
+            `Phản hồi từ Gemini ở lượt ${bIdx + 1}/${planBatches.length} chưa đúng định dạng JSON. Vui lòng thử lại.`,
+            { retryable: true },
+          );
           return;
         }
         if (Array.isArray(batchParsed)) {
@@ -3184,37 +3866,66 @@ async function startServer() {
         }
       }
 
+      if (abortController.signal.aborted) return;
+
       const parsed = combinedParsed;
       const strictLessonIds =
         activeLessonIds.length > 0 && !topics.some((t) => t.isOutOfTextbook)
           ? activeLessonIds
           : undefined;
 
-      const scopeChecked = await kiemTraVaSuaPhamViBaiHoc(ai, parsed, {
-        mon,
-        lop,
-        selectedLessonIds: strictLessonIds,
-        customTopic: yeuCauThem,
-        extraTemplates,
-        tuDongGanHinh,
-      });
+      let scopeChecked: unknown = parsed;
+      if (!skipAiRepair && strictLessonIds && mon === 'Vật lí') {
+        sendSse('status', {
+          phase: 'kiem_pham_vi',
+          message: 'Đang kiểm tra phạm vi bài học SGK...',
+        });
+        scopeChecked = await kiemTraVaSuaPhamViBaiHoc(ai, parsed, {
+          mon,
+          lop,
+          selectedLessonIds: strictLessonIds,
+          customTopic: yeuCauThem,
+          extraTemplates,
+          tuDongGanHinh,
+          signal: abortController.signal,
+          maxRetries: 1,
+          stream: true,
+        });
+      }
 
-      const repairedRaw = await kiemTraVaSuaHinhSauKhiSinh(
-        ai,
-        scopeChecked,
-        mon,
-        extraTemplates,
-        tuDongGanHinh,
-        activeLessonIds.length > 0 ? activeLessonIds : undefined,
-      );
+      let repairedRaw: unknown = scopeChecked;
+      if (!skipAiRepair && !abortController.signal.aborted) {
+        sendSse('status', {
+          phase: 'kiem_hinh',
+          message: 'Đang kiểm tra hình minh họa & tham số...',
+        });
+        repairedRaw = await kiemTraVaSuaHinhSauKhiSinh(
+          ai,
+          scopeChecked,
+          mon,
+          extraTemplates,
+          tuDongGanHinh,
+          activeLessonIds.length > 0 ? activeLessonIds : undefined,
+          {
+            signal: abortController.signal,
+            maxRetries: 1,
+            stream: true,
+          },
+        );
+      }
+
+      if (abortController.signal.aborted) return;
+
       const rawQuestions = chuanHoaVaApDungChinhSachHinh(
         chuanHoaDanhSachCauHoi(repairedRaw, extraTemplates),
         activeLessonIds.length > 0 ? activeLessonIds : undefined,
       );
       if (rawQuestions.length === 0) {
-        res.status(502).json({
-          error: 'Gemini chưa sinh được câu hỏi hợp lệ từ ma trận. Vui lòng thử lại.',
-        });
+        sendError(
+          502,
+          'Gemini chưa sinh được câu hỏi hợp lệ từ ma trận. Vui lòng thử lại.',
+          { retryable: true },
+        );
         return;
       }
 
@@ -3230,16 +3941,31 @@ async function startServer() {
         runAiTier: false,
       });
 
-      res.json({
+      const payload = {
         questions: gated.questions,
         qualityReport: gated.report,
-      });
+      };
+      if (wantsStream) {
+        sendSse('done', payload);
+        if (!res.writableEnded) res.end();
+      } else {
+        res.json(payload);
+      }
     } catch (err) {
+      if (abortController.signal.aborted) return;
       const { httpStatus, message } = formatGeminiErrorResponse(
         err,
         'Không thể soạn đề từ tài liệu và ma trận qua Gemini API.',
       );
-      res.status(httpStatus).json({ error: message });
+      const retryAfterMs = parseRetryDelayMs(err) ?? undefined;
+      sendError(httpStatus, message, {
+        retryAfterMs,
+        retryable: httpStatus === 429 || httpStatus === 502 || httpStatus === 503 || httpStatus === 504,
+      });
+    } finally {
+      if (pingTimer) clearInterval(pingTimer);
+      waitListeners.delete(onWaitListener);
+      if (wantsStream && !res.writableEnded) res.end();
     }
   });
 

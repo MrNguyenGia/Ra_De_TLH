@@ -193,8 +193,8 @@ async function extractPdfClientSide(
   fileSize: number,
   id: string,
 ): Promise<NguonTaiLieu> {
-  const pdfjsLib = await import('pdfjs-dist');
-  const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+  const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const workerModule = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url');
   if (pdfjsLib.GlobalWorkerOptions && workerModule?.default) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
   }

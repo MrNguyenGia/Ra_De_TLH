@@ -135,6 +135,7 @@ export async function runQualityGateStream(
     chuDe?: string;
     tuDongGanHinh?: boolean;
     mauTuyChinh?: MauHinhLuuTru[];
+    mauNguoiDung?: import('./customFigure.ts').MauHinhNguoiDung[];
     rateLimitPerMinute: number;
     verifyModel: string;
     onlyUnverified?: boolean;

@@ -1,0 +1,886 @@
+PROMPT BƯỚC 5B: "KIỂM LỖI ĐỀ" TRƯỚC KHI XUẤT (dán nguyên văn vào Google AI Studio, chế độ Build)
+==============================================================================================
+
+Ứng dụng "Ra đề Toán – Lí – Hóa" tạo đề bằng Gemini rồi xuất LaTeX. AI hay mắc những lỗi nhỏ nhưng làm PDF hỏng hoặc đề thiếu nhất quán, người không biết LaTeX không tự tìm được. Hãy thêm tính năng "Kiểm lỗi đề" chạy hoàn toàn bằng mã (không gọi Gemini, không tốn lượt, chạy trong trình duyệt).
+
+Tính năng bắt các lỗi sau (mã lỗi trong ngoặc):
+- Dấu $ hoặc \( \[ mở mà không đóng (dollar_le); ngoặc { } lệch; \left không có \right (ngoac_nhon_lech, left_right_lech).
+- Dấu % chưa thoát: LaTeX coi là ghi chú và nuốt mất phần còn lại của dòng (phan_tram_chua_thoat, ky_tu_dac_biet). Ký tự _ ^ # & nằm ngoài công thức.
+- Dấu thập phân lẫn lộn giữa chấm và phẩy trong cùng một đề (thap_phan_lan_lon). Dấu phẩy thập phân trong công thức bị LaTeX chèn khoảng trắng "9, 8" (thap_phan_phay_trong_cong_thuc).
+- Giá trị g khác nhau giữa các câu: 9,8 ở câu này, 10 ở câu kia (g_khong_nhat_quan).
+- Đơn vị viết sai ký hiệu như 60 Km, 5 KW, 50 hz (don_vi_viet_sai); đơn vị trần trong công thức bị in nghiêng (don_vi_chua_mathrm).
+- Phương án đã có sẵn nhãn "A." nên khi xuất in thành "A. A. ..." (phuong_an_co_nhan).
+- Đáp án đúng dài hơn hẳn các phương án khác, học sinh đoán được mà không cần học (dap_an_dai_nhat).
+- Ký tự Ω μ π ° ² gõ trực tiếp ngoài công thức (ky_tu_unicode_ngoai_cong_thuc); khoảng trắng thừa (khoang_trang).
+Phần "tự sửa an toàn" chỉ sửa những gì không đổi nghĩa: thoát %, thoát &, bọc đơn vị bằng \mathrm, đổi 9,8 thành 9{,}8 trong công thức, sửa ký hiệu đơn vị, bỏ khoảng trắng thừa, bỏ nhãn A./B. bị lặp. Không bao giờ đụng đến đáp án, số liệu, chữ nghĩa của đề.
+
+NGUYÊN TẮC BẮT BUỘC
+1. Không sửa logic tạo đề, xuất LaTeX, kho mẫu hình, server.ts. Chỉ thêm file mới và nối giao diện.
+2. Dữ liệu chỉ nằm trong trình duyệt; không gửi lên server hay Gemini; không ghi nội dung đề vào console.
+3. Tiếng Việt có dấu cho mọi chữ hiển thị.
+4. Cuối mỗi bước chạy npx tsc --noEmit (sạch) và npx tsx --test src/utils/*.test.ts (không được giảm số test đạt; thêm 27 test của file mới).
+
+----------------------------------------------------------------------------------------------------
+BƯỚC 1. THÊM LÕI (2 file mới, đã chạy 27/27 test, không phụ thuộc thư viện ngoài)
+----------------------------------------------------------------------------------------------------
+Tạo đúng hai file sau, chép nguyên văn:
+
+===== FILE: src/utils/examLint.ts =====
+// Bước 5b: "kiểm lỗi đề" bằng code, không cần AI. Bắt những lỗi mà mắt người dễ bỏ sót
+// và làm PDF hỏng / đề thiếu nhất quán: ký tự đặc biệt của LaTeX, dấu $ lệch, dấu thập phân
+// lẫn lộn, giá trị g khác nhau giữa các câu, đơn vị viết sai, phương án bị gắn nhãn 2 lần...
+// Mọi hàm là hàm thuần, chạy được cả ở trình duyệt lẫn server.
+
+export type MucLoi = 'loi' | 'canh_bao' | 'goi_y';
+
+export type MaLoi =
+  | 'dollar_le'
+  | 'ngoac_nhon_lech'
+  | 'left_right_lech'
+  | 'ky_tu_dac_biet'
+  | 'phan_tram_chua_thoat'
+  | 'thap_phan_lan_lon'
+  | 'thap_phan_phay_trong_cong_thuc'
+  | 'g_khong_nhat_quan'
+  | 'don_vi_viet_sai'
+  | 'don_vi_chua_mathrm'
+  | 'khoang_trang'
+  | 'phuong_an_co_nhan'
+  | 'dap_an_dai_nhat'
+  | 'ky_tu_unicode_ngoai_cong_thuc';
+
+export interface CauKiem {
+  id: string;
+  dang?: string;
+  noiDung: string;
+  phuongAn?: string[];
+  dapAn?: string;
+  loiGiai?: string;
+}
+
+export type TruongKiem = 'noiDung' | 'phuongAn' | 'loiGiai' | 'de';
+
+export interface LoiDe {
+  ma: MaLoi;
+  muc: MucLoi;
+  /** null nếu lỗi thuộc cả đề (ví dụ giá trị g khác nhau). */
+  cauId: string | null;
+  truong: TruongKiem;
+  thongDiep: string;
+  /** Đoạn văn bản có lỗi (cắt ngắn) để thầy tìm nhanh. */
+  trich?: string;
+  /** true nếu tuSuaVanBan có thể sửa tự động mà không đổi nghĩa. */
+  coTheTuSua: boolean;
+}
+
+export interface KetQuaKiem {
+  loi: LoiDe[];
+  tomTat: { loi: number; canhBao: number; goiY: number };
+}
+
+// ---------- tách văn bản / công thức ----------
+
+export interface DoanVanBan {
+  toan: boolean;
+  text: string;
+  /** vị trí bắt đầu trong chuỗi gốc */
+  batDau: number;
+}
+
+/**
+ * Tách chuỗi thành các đoạn văn bản thường và công thức ($..$, $$..$$, \(..\), \[..\]).
+ * Nếu dấu mở không có dấu đóng, phần còn lại được coi là công thức (đồng thời trả `doLe`).
+ */
+export function tachToanHoc(s: string): { doan: DoanVanBan[]; doLe: boolean } {
+  const doan: DoanVanBan[] = [];
+  let i = 0;
+  let cur = '';
+  let curStart = 0;
+  let doLe = false;
+  const flush = (toan: boolean) => {
+    if (cur.length) doan.push({ toan, text: cur, batDau: curStart });
+    cur = '';
+  };
+  const n = s.length;
+  while (i < n) {
+    const ch = s[i];
+    if (ch === '\\' && i + 1 < n) {
+      const nx = s[i + 1];
+      if (nx === '(' || nx === '[') {
+        flush(false);
+        const dong = nx === '(' ? '\\)' : '\\]';
+        const j = s.indexOf(dong, i + 2);
+        curStart = i + 2;
+        if (j < 0) {
+          doLe = true;
+          cur = s.slice(i + 2);
+          flush(true);
+          i = n;
+        } else {
+          cur = s.slice(i + 2, j);
+          flush(true);
+          i = j + 2;
+        }
+        curStart = i;
+        continue;
+      }
+      if (!cur.length) curStart = i;
+      cur += ch + nx; // \$, \%, \\ ... giữ nguyên cặp ký tự
+      i += 2;
+      continue;
+    }
+    if (ch === '$') {
+      flush(false);
+      const kep = s[i + 1] === '$';
+      const dong = kep ? '$$' : '$';
+      const j = findDong(s, i + (kep ? 2 : 1), dong);
+      const start = i + dong.length;
+      curStart = start;
+      if (j < 0) {
+        doLe = true;
+        cur = s.slice(start);
+        flush(true);
+        i = n;
+      } else {
+        cur = s.slice(start, j);
+        flush(true);
+        i = j + dong.length;
+      }
+      curStart = i;
+      continue;
+    }
+    if (!cur.length) curStart = i;
+    cur += ch;
+    i++;
+  }
+  flush(false);
+  return { doan, doLe };
+}
+
+function findDong(s: string, from: number, dong: string): number {
+  for (let i = from; i < s.length; i++) {
+    if (s[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (s.startsWith(dong, i)) return i;
+  }
+  return -1;
+}
+
+function catNgan(s: string, vt: number, dai = 24): string {
+  const a = Math.max(0, vt - 8);
+  const t = s.slice(a, a + dai).replace(/\s+/g, ' ').trim();
+  return (a > 0 ? '…' : '') + t + (a + dai < s.length ? '…' : '');
+}
+
+// ---------- kiểm từng trường ----------
+
+const MOI_TRUONG_CAN_CO_BAN_DO = /\\begin\{(tabular|array|align\*?|aligned|cases|matrix|pmatrix|bmatrix|vmatrix|eqnarray\*?|split|gathered|dcases|longtable)\}/;
+
+const DON_VI_SAI: Array<[RegExp, string]> = [
+  [/(?<![A-Za-z])Km(?![A-Za-z])/g, 'km'],
+  [/(?<![A-Za-z])KM(?![A-Za-z])/g, 'km'],
+  [/(?<![A-Za-z])KG(?![A-Za-z])/g, 'kg'],
+  [/(?<![A-Za-z])Kg(?![A-Za-z])/g, 'kg'],
+  [/(?<![A-Za-z])hz(?![A-Za-z])/g, 'Hz'],
+  [/(?<![A-Za-z])HZ(?![A-Za-z])/g, 'Hz'],
+  [/(?<![A-Za-z])kw(?![A-Za-z])/g, 'kW'],
+  [/(?<![A-Za-z])KW(?![A-Za-z])/g, 'kW'],
+  [/(?<![A-Za-z])mhz(?![A-Za-z])/gi, 'MHz'],
+  [/(?<![A-Za-z])kj(?![A-Za-z])/g, 'kJ'],
+  [/(?<![A-Za-z])KJ(?![A-Za-z])/g, 'kJ'],
+  [/(?<![A-Za-z])ev(?![A-Za-z])/g, 'eV'],
+  [/(?<![A-Za-z])EV(?![A-Za-z])/g, 'eV'],
+  [/(?<![A-Za-z])pa(?![A-Za-z])/g, 'Pa'],
+  [/(?<![A-Za-z])(?:ohm|Ohm|OHM)(?![A-Za-z])/g, 'Ω'],
+];
+
+/** Đơn vị sau một số, viết trần trong công thức (sẽ bị in nghiêng). */
+const DON_VI_TRAN = /(\d(?:\{,\}\d+)?)(\s|\\,|\\;|~|\\ )+(km|cm|mm|kg|g|mg|ms|m|s|N|J|kJ|W|kW|V|A|mA|Hz|kHz|MHz|Pa|K|mol|C|F|H|T|Wb|eV|MeV|rad)(?![A-Za-z\\{(^_])/g;
+
+const UNICODE_TOAN = /[ΩμπαβγδλθφωερστΔΣ→≈≤≥≠±×÷−°²³·∆]/;
+
+const KY_TU_DAC_BIET_NGOAI_CT: Array<[RegExp, string]> = [
+  [/(?<!\\)#/, '#'],
+  [/(?<!\\)_/, '_'],
+  [/(?<![\\^])\^/, '^'],
+];
+
+function kiemMotTruong(
+  cauId: string,
+  truong: TruongKiem,
+  s: string,
+  ra: LoiDe[],
+  opts: { chiPhanDonVi?: boolean } = {},
+): void {
+  if (!s) return;
+  const day = (l: Omit<LoiDe, 'cauId' | 'truong'>) => ra.push({ ...l, cauId, truong });
+  const { doan, doLe } = tachToanHoc(s);
+  const coBanDo = MOI_TRUONG_CAN_CO_BAN_DO.test(s);
+
+  if (doLe) {
+    day({
+      ma: 'dollar_le',
+      muc: 'loi',
+      thongDiep: 'Dấu $ hoặc \\( \\[ mở công thức nhưng không có dấu đóng: Overleaf sẽ báo lỗi biên dịch.',
+      trich: catNgan(s, Math.max(0, s.search(/\$|\\\(|\\\[/))),
+      coTheTuSua: false,
+    });
+  }
+
+  // dấu ngoặc nhọn và \left \right (tính trên toàn trường, bỏ qua \{ \})
+  const khongThoat = s.replace(/\\[{}]/g, '').replace(/\\\\/g, '');
+  let d = 0;
+  let am = false;
+  for (const c of khongThoat) {
+    if (c === '{') d++;
+    else if (c === '}') {
+      d--;
+      if (d < 0) am = true;
+    }
+  }
+  if (d !== 0 || am) {
+    day({
+      ma: 'ngoac_nhon_lech',
+      muc: 'loi',
+      thongDiep: `Số dấu { và } không khớp (${d > 0 ? `thiếu ${d} dấu }` : d < 0 ? `thừa ${-d} dấu }` : 'đóng trước khi mở'}).`,
+      trich: catNgan(s, 0, 40),
+      coTheTuSua: false,
+    });
+  }
+  const soLeft = (s.match(/\\left(?![A-Za-z])/g) ?? []).length;
+  const soRight = (s.match(/\\right(?![A-Za-z])/g) ?? []).length;
+  if (soLeft !== soRight) {
+    day({
+      ma: 'left_right_lech',
+      muc: 'loi',
+      thongDiep: `Có ${soLeft} \\left nhưng ${soRight} \\right: hai vế phải đi cặp.`,
+      trich: catNgan(s, Math.max(0, s.search(/\\left|\\right/))),
+      coTheTuSua: false,
+    });
+  }
+
+  // % chưa thoát: ăn mất phần còn lại của dòng
+  const rePct = /(?<!\\)%/g;
+  let m: RegExpExecArray | null;
+  while ((m = rePct.exec(s))) {
+    const truocLaSo = /\d\s*$/.test(s.slice(0, m.index));
+    day({
+      ma: truocLaSo ? 'phan_tram_chua_thoat' : 'ky_tu_dac_biet',
+      muc: 'loi',
+      thongDiep: 'Dấu % chưa có \\ phía trước: LaTeX coi là ghi chú và bỏ mất phần còn lại của dòng. Viết \\%.',
+      trich: catNgan(s, m.index),
+      coTheTuSua: truocLaSo,
+    });
+    break;
+  }
+
+  for (const dn of doan) {
+    if (dn.toan) {
+      // dấu phẩy thập phân trong công thức: in ra "9, 8"
+      const rePhay = /(?<![\d,])(\d+),(\d+)(?![\d,])(?!\s*\\right)/g;
+      let mm: RegExpExecArray | null;
+      while ((mm = rePhay.exec(dn.text))) {
+        // bỏ qua nhóm nghìn kiểu 1,000 (đúng 3 chữ số sau phẩy và phần trước 1-3 chữ số)
+        if (mm[2].length === 3 && mm[1].length <= 3) continue;
+        day({
+          ma: 'thap_phan_phay_trong_cong_thuc',
+          muc: 'goi_y',
+          thongDiep: 'Trong công thức, dấu phẩy thập phân sẽ bị chèn khoảng trắng ("9, 8"). Viết 9{,}8.',
+          trich: catNgan(s, dn.batDau + mm.index),
+          coTheTuSua: true,
+        });
+        break;
+      }
+      if (!opts.chiPhanDonVi) {
+        DON_VI_TRAN.lastIndex = 0;
+        const dv = DON_VI_TRAN.exec(dn.text);
+        if (dv) {
+          day({
+            ma: 'don_vi_chua_mathrm',
+            muc: 'goi_y',
+            thongDiep: `Đơn vị "${dv[3]}" trong công thức đang bị in nghiêng như biến số. Viết \\,\\mathrm{${dv[3]}}.`,
+            trich: catNgan(s, dn.batDau + dv.index),
+            coTheTuSua: true,
+          });
+        }
+      }
+    } else {
+      for (const [re, ky] of KY_TU_DAC_BIET_NGOAI_CT) {
+        const r = new RegExp(re.source, 'g');
+        const mt = r.exec(dn.text);
+        if (mt) {
+          if (ky === '_' && /\\(verb|texttt|url|href)/.test(s)) continue;
+          day({
+            ma: 'ky_tu_dac_biet',
+            muc: 'loi',
+            thongDiep: `Ký tự ${ky} nằm ngoài công thức làm LaTeX báo lỗi. Viết \\${ky === '^' ? 'textasciicircum{}' : ky} hoặc đặt trong $...$.`,
+            trich: catNgan(s, dn.batDau + mt.index),
+            coTheTuSua: false,
+          });
+        }
+      }
+      if (!coBanDo) {
+        const mt = /(?<!\\)&/.exec(dn.text);
+        if (mt) {
+          day({
+            ma: 'ky_tu_dac_biet',
+            muc: 'loi',
+            thongDiep: 'Ký tự & ngoài bảng làm LaTeX báo lỗi. Viết \\&.',
+            trich: catNgan(s, dn.batDau + mt.index),
+            coTheTuSua: true,
+          });
+        }
+      }
+      const u = UNICODE_TOAN.exec(dn.text);
+      if (u) {
+        day({
+          ma: 'ky_tu_unicode_ngoai_cong_thuc',
+          muc: 'goi_y',
+          thongDiep: `Ký tự "${u[0]}" gõ trực tiếp có thể không hiện hoặc báo lỗi ở một số trình biên dịch. Đặt trong công thức, ví dụ $\\Omega$, $\\mu$, $^\\circ$.`,
+          trich: catNgan(s, dn.batDau + u.index),
+          coTheTuSua: false,
+        });
+      }
+      for (const [re, dung] of DON_VI_SAI) {
+        const r = new RegExp(re.source, re.flags);
+        const mt = r.exec(dn.text);
+        if (mt && /\d\s*$/.test(dn.text.slice(0, mt.index))) {
+          day({
+            ma: 'don_vi_viet_sai',
+            muc: 'canh_bao',
+            thongDiep: `Đơn vị "${mt[0]}" sai ký hiệu quy ước; phải viết "${dung}".`,
+            trich: catNgan(s, dn.batDau + mt.index),
+            coTheTuSua: true,
+          });
+        }
+      }
+      // khoảng trắng
+      if (/ {2,}/.test(dn.text) || /\s+[,.;:?!](?!\d)/.test(dn.text)) {
+        day({
+          ma: 'khoang_trang',
+          muc: 'goi_y',
+          thongDiep: 'Có khoảng trắng thừa (hai dấu cách liền nhau hoặc dấu cách trước dấu câu).',
+          trich: catNgan(s, dn.batDau + Math.max(0, dn.text.search(/ {2,}|\s+[,.;:?!]/))),
+          coTheTuSua: true,
+        });
+      }
+    }
+  }
+}
+
+// ---------- giá trị g, dấu thập phân (cấp đề) ----------
+
+const RE_G = /(?<![A-Za-z\\])g\s*=\s*(\d+(?:(?:\{,\}|[.,])\d+)?)/g;
+const RE_THAP_PHAN_CHAM = /(?<![\w.,])(\d+)\.(\d+)(?![\d.])/g;
+const RE_THAP_PHAN_PHAY = /(?<![\w.,])(\d+)(?:\{,\}|,)(\d+)(?![\d,])/g;
+
+function chuanSo(raw: string): string {
+  return raw.replace('{,}', '.').replace(',', '.');
+}
+
+function gomToanBo(c: CauKiem): Array<[TruongKiem, string]> {
+  const r: Array<[TruongKiem, string]> = [['noiDung', c.noiDung]];
+  if (Array.isArray(c.phuongAn)) c.phuongAn.forEach((p) => r.push(['phuongAn', p]));
+  if (c.loiGiai) r.push(['loiGiai', c.loiGiai]);
+  return r;
+}
+
+export interface TuyChonKiem {
+  /** Kiểm đơn vị trần trong công thức. Mặc định bật. */
+  kiemDonVi?: boolean;
+  /** Nếu đề dùng cả dấu chấm và phẩy, ưu tiên coi dấu nào là chuẩn. Mặc định phẩy (chuẩn SGK Việt Nam). */
+  dauThapPhanChuan?: 'phay' | 'cham';
+}
+
+export function kiemLoiDe(cau: CauKiem[], opts: TuyChonKiem = {}): KetQuaKiem {
+  const loi: LoiDe[] = [];
+  const chuan = opts.dauThapPhanChuan ?? 'phay';
+  const g = new Map<string, string[]>();
+  const cham: string[] = [];
+  const phay: string[] = [];
+
+  for (const c of cau ?? []) {
+    if (!c || typeof c.noiDung !== 'string') continue;
+    for (const [truong, txt] of gomToanBo(c)) {
+      if (typeof txt !== 'string') continue;
+      kiemMotTruong(c.id, truong, txt, loi, { chiPhanDonVi: opts.kiemDonVi === false });
+    }
+
+    // nhãn A. B. bị lặp: exporter đã tự thêm nhãn
+    const pa = Array.isArray(c.phuongAn) ? c.phuongAn : [];
+    if (pa.length && pa.filter((p) => /^\s*(?:\(?[A-Da-d][.)]\s+|\(?[A-D]\)\s*)/.test(String(p))).length >= Math.min(2, pa.length)) {
+      loi.push({
+        ma: 'phuong_an_co_nhan',
+        muc: 'canh_bao',
+        cauId: c.id,
+        truong: 'phuongAn',
+        thongDiep: 'Phương án đã có sẵn nhãn "A.", "B."...: khi xuất sẽ bị in nhãn 2 lần ("A. A. ...").',
+        trich: catNgan(String(pa[0]), 0, 30),
+        coTheTuSua: true,
+      });
+    }
+
+    // đáp án đúng dài bất thường
+    if (c.dang === 'nhieu_lua_chon' && pa.length === 4 && c.dapAn) {
+      const kyHieu = /^\s*\(?([A-Da-d])\b/.exec(c.dapAn);
+      if (kyHieu) {
+        const idx = kyHieu[1].toUpperCase().charCodeAt(0) - 65;
+        const doDai = pa.map((p) => String(p).replace(/^\s*\(?[A-Da-d][.)]\s*/, '').replace(/\s+/g, ' ').trim().length);
+        const kia = doDai.filter((_, k) => k !== idx);
+        const tb = kia.reduce((a, b) => a + b, 0) / 3;
+        if (doDai[idx] >= 28 && doDai[idx] >= tb * 1.7 && doDai[idx] > Math.max(...kia)) {
+          loi.push({
+            ma: 'dap_an_dai_nhat',
+            muc: 'goi_y',
+            cauId: c.id,
+            truong: 'phuongAn',
+            thongDiep: 'Đáp án đúng dài hơn hẳn các phương án còn lại: học sinh có thể đoán đúng mà không cần biết bài.',
+            coTheTuSua: false,
+          });
+        }
+      }
+    }
+
+    // thu thập g và dấu thập phân (bỏ phần lời giải để đề không bị gắt)
+    const vanDe = [c.noiDung, ...pa].filter((x): x is string => typeof x === 'string');
+    for (const t of vanDe) {
+      RE_G.lastIndex = 0;
+      let mg: RegExpExecArray | null;
+      while ((mg = RE_G.exec(t))) {
+        const k = chuanSo(mg[1]);
+        const arr = g.get(k) ?? [];
+        if (!arr.includes(c.id)) arr.push(c.id);
+        g.set(k, arr);
+      }
+      // thập phân: bỏ các đoạn $...$ chứa lệnh, chỉ đếm số "trần"
+      const bo = t.replace(/\\[A-Za-z]+\{[^}]*\}/g, ' ');
+      RE_THAP_PHAN_CHAM.lastIndex = 0;
+      if (RE_THAP_PHAN_CHAM.test(bo)) cham.push(c.id);
+      RE_THAP_PHAN_PHAY.lastIndex = 0;
+      if (RE_THAP_PHAN_PHAY.test(bo)) {
+        // chuỗi "1,2,3" là danh sách, không phải thập phân
+        const ds = bo.replace(/\d+(?:,\d+){2,}/g, ' ');
+        RE_THAP_PHAN_PHAY.lastIndex = 0;
+        if (RE_THAP_PHAN_PHAY.test(ds)) phay.push(c.id);
+      }
+    }
+  }
+
+  if (g.size > 1) {
+    const ds = [...g.entries()].map(([v, ids]) => `${v.replace('.', ',')} (câu ${ids.join(', ')})`).join(' · ');
+    loi.push({
+      ma: 'g_khong_nhat_quan',
+      muc: 'canh_bao',
+      cauId: null,
+      truong: 'de',
+      thongDiep: `Gia tốc trọng trường g được cho nhiều giá trị khác nhau trong cùng đề: ${ds}. Nên thống nhất một giá trị (hoặc ghi rõ trong đề).`,
+      coTheTuSua: false,
+    });
+  }
+
+  const dungCham = new Set(cham);
+  const dungPhay = new Set(phay);
+  if (dungCham.size && dungPhay.size) {
+    const thieuSo = chuan === 'phay' ? [...dungCham] : [...dungPhay];
+    loi.push({
+      ma: 'thap_phan_lan_lon',
+      muc: 'canh_bao',
+      cauId: null,
+      truong: 'de',
+      thongDiep: `Đề dùng lẫn dấu chấm và dấu phẩy thập phân. Theo quy ước chọn (${chuan === 'phay' ? 'dấu phẩy' : 'dấu chấm'}), cần sửa ở câu: ${thieuSo.join(', ')}.`,
+      coTheTuSua: false,
+    });
+  }
+
+  const tomTat = {
+    loi: loi.filter((l) => l.muc === 'loi').length,
+    canhBao: loi.filter((l) => l.muc === 'canh_bao').length,
+    goiY: loi.filter((l) => l.muc === 'goi_y').length,
+  };
+  return { loi, tomTat };
+}
+
+// ---------- tự sửa an toàn ----------
+
+export interface TuyChonTuSua {
+  /** Đổi 9,8 trong công thức thành 9{,}8. Mặc định true. */
+  phayThapPhan?: boolean;
+  /** Bọc đơn vị trần trong \mathrm. Mặc định true. */
+  donVi?: boolean;
+}
+
+export function tuSuaVanBan(s: string, opts: TuyChonTuSua = {}): { text: string; doiGi: string[] } {
+  if (typeof s !== 'string') return { text: '', doiGi: [] };
+  const doiGi: string[] = [];
+  const { doan, doLe } = tachToanHoc(s);
+  if (doLe) return { text: s, doiGi }; // văn bản đã hỏng cấu trúc: không tự đoán
+  // dựng lại từ đoạn, nhưng cần giữ nguyên dấu phân cách: dùng vị trí
+  let out = '';
+  let con = 0;
+  const lay = (a: number, b: number) => s.slice(a, b);
+  for (const dn of doan) {
+    // khoảng giữa các đoạn là dấu mở/đóng công thức, giữ nguyên
+    out += lay(con, dn.batDau);
+    let t = dn.text;
+    if (dn.toan) {
+      if (opts.phayThapPhan !== false) {
+        const moi = t.replace(/(?<![\d,])(\d+),(\d+)(?![\d,])/g, (m0, a, b) =>
+          b.length === 3 && a.length <= 3 ? m0 : `${a}{,}${b}`,
+        );
+        if (moi !== t) doiGi.push('Đổi dấu phẩy thập phân trong công thức thành {,}');
+        t = moi;
+      }
+      if (opts.donVi !== false) {
+        const moi = t.replace(DON_VI_TRAN, (_m, so, _kt, dv) => `${so}\\,\\mathrm{${dv}}`);
+        if (moi !== t) doiGi.push('Bọc đơn vị trong \\mathrm');
+        t = moi;
+      }
+    } else {
+      const moi = t.replace(/(\d)\s*(?<!\\)%/g, '$1\\%');
+      if (moi !== t) doiGi.push('Thoát dấu %');
+      t = moi;
+      if (!MOI_TRUONG_CAN_CO_BAN_DO.test(s)) {
+        const m2 = t.replace(/(?<!\\)&/g, '\\&');
+        if (m2 !== t) doiGi.push('Thoát dấu &');
+        t = m2;
+      }
+      for (const [re, dung] of DON_VI_SAI) {
+        const r = new RegExp(re.source, re.flags);
+        const moi2 = t.replace(r, (m0, off: number) => (/\d\s*$/.test(t.slice(0, off)) ? dung : m0));
+        if (moi2 !== t) doiGi.push(`Sửa ký hiệu đơn vị thành ${dung}`);
+        t = moi2;
+      }
+      const moi3 = t.replace(/ {2,}/g, ' ').replace(/ +([,.;:?!])(?!\d)/g, '$1');
+      if (moi3 !== t) doiGi.push('Bỏ khoảng trắng thừa');
+      t = moi3;
+    }
+    out += t;
+    con = dn.batDau + dn.text.length;
+  }
+  out += s.slice(con);
+  return { text: out, doiGi: [...new Set(doiGi)] };
+}
+
+export function tuSuaPhuongAn(p: string): { text: string; doiGi: string[] } {
+  const bo = String(p ?? '').replace(/^\s*\(?[A-Da-d][.)]\s+/, '');
+  const r = tuSuaVanBan(bo);
+  const doiGi = bo !== p ? ['Bỏ nhãn A./B. bị lặp', ...r.doiGi] : r.doiGi;
+  return { text: r.text, doiGi };
+}
+
+export function tuSuaCau<T extends CauKiem>(c: T, opts: TuyChonTuSua = {}): { cau: T; doiGi: string[] } {
+  const doiGi: string[] = [];
+  const nd = tuSuaVanBan(c.noiDung, opts);
+  doiGi.push(...nd.doiGi);
+  const pa = Array.isArray(c.phuongAn)
+    ? c.phuongAn.map((p) => {
+        const r = tuSuaPhuongAn(p);
+        doiGi.push(...r.doiGi);
+        return r.text;
+      })
+    : c.phuongAn;
+  let loiGiai = c.loiGiai;
+  if (typeof loiGiai === 'string') {
+    const r = tuSuaVanBan(loiGiai, opts);
+    doiGi.push(...r.doiGi);
+    loiGiai = r.text;
+  }
+  return { cau: { ...c, noiDung: nd.text, phuongAn: pa, loiGiai }, doiGi: [...new Set(doiGi)] };
+}
+===== END FILE =====
+
+===== FILE: src/utils/examLint.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { kiemLoiDe, tachToanHoc, tuSuaCau, tuSuaPhuongAn, tuSuaVanBan, type CauKiem } from './examLint.ts';
+
+const cau = (id: string, noiDung: string, extra: Partial<CauKiem> = {}): CauKiem => ({ id, noiDung, ...extra });
+const maCuaCau = (r: ReturnType<typeof kiemLoiDe>, id: string) => r.loi.filter((l) => l.cauId === id).map((l) => l.ma);
+const co = (r: ReturnType<typeof kiemLoiDe>, ma: string) => r.loi.some((l) => l.ma === ma);
+
+test('tachToanHoc tách $..$, $$..$$, \\(..\\), \\[..\\] và bỏ qua \\$', () => {
+  const { doan, doLe } = tachToanHoc('Giá \\$5 và $x=1$ rồi $$y$$ cùng \\(z\\) hay \\[w\\] hết.');
+  assert.equal(doLe, false);
+  assert.deepEqual(
+    doan.filter((d) => d.toan).map((d) => d.text),
+    ['x=1', 'y', 'z', 'w'],
+  );
+  assert.ok(doan.filter((d) => !d.toan).some((d) => d.text.includes('\\$5')));
+});
+
+test('tachToanHoc báo lẻ khi thiếu dấu đóng', () => {
+  assert.equal(tachToanHoc('Cho $x=1 và y').doLe, true);
+  assert.equal(tachToanHoc('Cho \\(x=1 và y').doLe, true);
+  assert.equal(tachToanHoc('Bình thường $x$').doLe, false);
+});
+
+test('đề sạch không có lỗi', () => {
+  const r = kiemLoiDe([
+    cau('1', 'Một vật có khối lượng $m=2{,}5\\,\\mathrm{kg}$ chịu lực $F=10\\,\\mathrm{N}$. Tính gia tốc.', {
+      dang: 'nhieu_lua_chon',
+      phuongAn: ['$4\\,\\mathrm{m/s^2}$', '$5\\,\\mathrm{m/s^2}$', '$6\\,\\mathrm{m/s^2}$', '$7\\,\\mathrm{m/s^2}$'],
+      dapAn: 'A',
+      loiGiai: 'Áp dụng $a=F/m$.',
+    }),
+  ]);
+  assert.deepEqual(r.loi, []);
+  assert.deepEqual(r.tomTat, { loi: 0, canhBao: 0, goiY: 0 });
+});
+
+test('dấu $ lẻ là lỗi nặng', () => {
+  const r = kiemLoiDe([cau('1', 'Cho $v=5 m/s và tính quãng đường.')]);
+  assert.ok(co(r, 'dollar_le'));
+  assert.equal(r.tomTat.loi >= 1, true);
+});
+
+test('dấu ngoặc nhọn và left/right lệch', () => {
+  assert.ok(co(kiemLoiDe([cau('1', 'Ta có $\\frac{1}{2$')]), 'ngoac_nhon_lech'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Ta có $1}$')]), 'ngoac_nhon_lech'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Tập $\\{1;2\\}$')]), 'ngoac_nhon_lech'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Ta có $\\left( x + 1$')]), 'left_right_lech'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Ta có $\\left( x + 1 \\right)$')]), 'left_right_lech'));
+});
+
+test('% chưa thoát là lỗi, \\% thì không', () => {
+  const sai = kiemLoiDe([cau('1', 'Hiệu suất đạt 80% khi chạy.')]);
+  assert.ok(co(sai, 'phan_tram_chua_thoat'));
+  assert.equal(sai.loi.find((l) => l.ma === 'phan_tram_chua_thoat')?.coTheTuSua, true);
+  assert.ok(!co(kiemLoiDe([cau('1', 'Hiệu suất đạt 80\\% khi chạy.')]), 'phan_tram_chua_thoat'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Giá trị % tăng')]), 'ky_tu_dac_biet'));
+});
+
+test('_ ^ # & ngoài công thức là lỗi; trong công thức và trong bảng thì không', () => {
+  assert.ok(co(kiemLoiDe([cau('1', 'Biến v_0 là vận tốc đầu')]), 'ky_tu_dac_biet'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Biến $v_0$ là vận tốc đầu')]), 'ky_tu_dac_biet'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Điện trở R & tụ C')]), 'ky_tu_dac_biet'));
+  assert.ok(!co(kiemLoiDe([cau('1', '\\begin{tabular}{cc} a & b \\end{tabular}')]), 'ky_tu_dac_biet'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Điện trở R \\& tụ C')]), 'ky_tu_dac_biet'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Mục #3')]), 'ky_tu_dac_biet'));
+});
+
+test('dấu thập phân lẫn lộn chấm và phẩy trong cùng đề', () => {
+  const r = kiemLoiDe([
+    cau('1', 'Cho $m=2{,}5\\,\\mathrm{kg}$.'),
+    cau('2', 'Cho vận tốc 3.5 m/s.'),
+    cau('3', 'Cho lực 4,5 N.'),
+  ]);
+  const l = r.loi.find((x) => x.ma === 'thap_phan_lan_lon');
+  assert.ok(l);
+  assert.equal(l!.cauId, null);
+  assert.match(l!.thongDiep, /câu: 2/); // chuẩn là dấu phẩy nên câu 2 (dấu chấm) bị nêu
+  const r2 = kiemLoiDe([cau('1', 'a 2,5'), cau('2', 'b 3.5')], { dauThapPhanChuan: 'cham' });
+  assert.match(r2.loi.find((x) => x.ma === 'thap_phan_lan_lon')!.thongDiep, /câu: 1/);
+});
+
+test('chỉ dùng một kiểu thập phân thì không báo; danh sách 1,2,3 không phải thập phân', () => {
+  assert.ok(!co(kiemLoiDe([cau('1', 'Có 2,5 kg'), cau('2', 'Có 3,5 kg')]), 'thap_phan_lan_lon'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Chọn số 1,2,3 trong bảng'), cau('2', 'Có 3.5 kg')]), 'thap_phan_lan_lon'));
+});
+
+test('dấu phẩy thập phân trong công thức nên là {,}', () => {
+  const r = kiemLoiDe([cau('1', 'Cho $g=9,8\\,\\mathrm{m/s^2}$.')]);
+  assert.ok(co(r, 'thap_phan_phay_trong_cong_thuc'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Cho $g=9{,}8\\,\\mathrm{m/s^2}$.')]), 'thap_phan_phay_trong_cong_thuc'));
+  // nhóm nghìn và danh sách không bị báo nhầm
+  assert.ok(!co(kiemLoiDe([cau('1', 'Cho $x\\in\\{1,2,3\\}$.')]), 'thap_phan_phay_trong_cong_thuc'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Cho $n=1,000$.')]), 'thap_phan_phay_trong_cong_thuc'));
+});
+
+test('giá trị g khác nhau giữa các câu', () => {
+  const r = kiemLoiDe([
+    cau('1', 'Lấy $g=10\\,\\mathrm{m/s^2}$. Một vật rơi...'),
+    cau('2', 'Lấy g = 9,8 m/s2. Vật ném lên...'),
+    cau('3', 'Lấy $g=10\\,\\mathrm{m/s^2}$.'),
+  ]);
+  const l = r.loi.find((x) => x.ma === 'g_khong_nhat_quan');
+  assert.ok(l);
+  assert.match(l!.thongDiep, /10 \(câu 1, 3\)/);
+  assert.match(l!.thongDiep, /9,8 \(câu 2\)/);
+  // cùng giá trị viết khác kiểu vẫn là một giá trị
+  const r2 = kiemLoiDe([cau('1', 'Lấy $g=9{,}8$'), cau('2', 'Lấy g = 9,8')]);
+  assert.ok(!co(r2, 'g_khong_nhat_quan'));
+  // "5 g = ..." (gam) và \g không bị nhầm
+  assert.ok(!co(kiemLoiDe([cau('1', 'Khối lượng 5 g'), cau('2', 'Lấy g = 10')]), 'g_khong_nhat_quan'));
+});
+
+test('đơn vị viết sai ký hiệu: chỉ khi đứng sau số', () => {
+  const r = kiemLoiDe([cau('1', 'Xe chạy 60 Km trong 2 h, công suất 5 KW, tần số 50 hz.')]);
+  const sai = r.loi.filter((l) => l.ma === 'don_vi_viet_sai');
+  assert.equal(sai.length >= 3, true);
+  assert.ok(!co(kiemLoiDe([cau('1', 'Hz là đơn vị tần số; Km là gì')]), 'don_vi_viet_sai'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Xe chạy 60 km, công suất 5 kW, tần số 50 Hz.')]), 'don_vi_viet_sai'));
+});
+
+test('đơn vị trần trong công thức được gợi ý, \\mathrm thì không', () => {
+  assert.ok(co(kiemLoiDe([cau('1', 'Cho $v=5\\ m$')]), 'don_vi_chua_mathrm'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Cho $m=5\\,kg$')]), 'don_vi_chua_mathrm'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Cho $F=20 N$')]), 'don_vi_chua_mathrm'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Cho $m=5\\,\\mathrm{kg}$')]), 'don_vi_chua_mathrm'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Cho $x=2 m$')], { kiemDonVi: false }), 'don_vi_chua_mathrm'));
+  // 2m (không cách) có thể là 2·m: không báo
+  assert.ok(!co(kiemLoiDe([cau('1', 'Cho $y=2m$')]), 'don_vi_chua_mathrm'));
+});
+
+test('khoảng trắng thừa', () => {
+  assert.ok(co(kiemLoiDe([cau('1', 'Một  vật rơi')]), 'khoang_trang'));
+  assert.ok(co(kiemLoiDe([cau('1', 'Một vật rơi , rồi dừng')]), 'khoang_trang'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Một vật rơi, rồi dừng.')]), 'khoang_trang'));
+});
+
+test('phương án đã có nhãn A. B. bị báo', () => {
+  const r = kiemLoiDe([cau('1', 'Chọn đáp án', { dang: 'nhieu_lua_chon', phuongAn: ['A. một', 'B. hai', 'C. ba', 'D. bốn'], dapAn: 'A' })]);
+  assert.ok(co(r, 'phuong_an_co_nhan'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Chọn', { phuongAn: ['một', 'hai', 'ba', 'bốn'] })]), 'phuong_an_co_nhan'));
+  // phương án bắt đầu bằng chữ A thường (từ "A xít") không bị báo nhầm
+  assert.ok(!co(kiemLoiDe([cau('1', 'Chọn', { phuongAn: ['Axit mạnh', 'Bazơ yếu', 'Muối', 'Nước'] })]), 'phuong_an_co_nhan'));
+});
+
+test('đáp án đúng dài nhất bị gợi ý', () => {
+  const pa = [
+    'Vật chuyển động thẳng đều vì hợp lực tác dụng lên vật bằng không',
+    'Vật đứng yên',
+    'Vật rơi tự do',
+    'Vật dao động',
+  ];
+  assert.ok(co(kiemLoiDe([cau('1', 'Chọn', { dang: 'nhieu_lua_chon', phuongAn: pa, dapAn: 'A' })]), 'dap_an_dai_nhat'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Chọn', { dang: 'nhieu_lua_chon', phuongAn: pa, dapAn: 'B' })]), 'dap_an_dai_nhat'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Chọn', { dang: 'nhieu_lua_chon', phuongAn: ['a', 'b', 'c', 'd'], dapAn: 'A' })]), 'dap_an_dai_nhat'));
+});
+
+test('ký tự Unicode toán học gõ trực tiếp ngoài công thức', () => {
+  assert.ok(co(kiemLoiDe([cau('1', 'Điện trở 5 Ω và góc 30°')]), 'ky_tu_unicode_ngoai_cong_thuc'));
+  assert.ok(!co(kiemLoiDe([cau('1', 'Điện trở $5\\,\\Omega$ và góc $30^\\circ$')]), 'ky_tu_unicode_ngoai_cong_thuc'));
+});
+
+test('lỗi được gắn đúng câu, đúng trường', () => {
+  const r = kiemLoiDe([
+    cau('c1', 'Bình thường $x$.'),
+    cau('c2', 'Hiệu suất 90% rất cao', { phuongAn: ['$a$', '$b$'], loiGiai: 'Cho $x=1' }),
+  ]);
+  assert.deepEqual(maCuaCau(r, 'c1'), []);
+  const ma2 = r.loi.filter((l) => l.cauId === 'c2');
+  assert.ok(ma2.some((l) => l.ma === 'phan_tram_chua_thoat' && l.truong === 'noiDung'));
+  assert.ok(ma2.some((l) => l.ma === 'dollar_le' && l.truong === 'loiGiai'));
+});
+
+test('tuSuaVanBan: % & đơn vị, khoảng trắng, {,} và giữ nguyên phần còn lại', () => {
+  const goc = 'Hiệu suất 80% , xe chạy 60 Km,  tìm $v=5\\,kg$ và $g=9,8$.';
+  const { text, doiGi } = tuSuaVanBan(goc);
+  assert.equal(text, 'Hiệu suất 80\\%, xe chạy 60 km, tìm $v=5\\,\\mathrm{kg}$ và $g=9{,}8$.');
+  assert.ok(doiGi.length >= 4);
+  // sau khi tự sửa, các lỗi tự sửa được không còn
+  const r = kiemLoiDe([cau('1', text)]);
+  assert.equal(r.loi.filter((l) => l.coTheTuSua).length, 0);
+});
+
+test('tuSuaVanBan idempotent và không đụng văn bản đã đúng', () => {
+  const dung = 'Cho $m=2{,}5\\,\\mathrm{kg}$, hiệu suất 80\\% và $F=3\\,\\mathrm{N}$.';
+  const a = tuSuaVanBan(dung);
+  assert.equal(a.text, dung);
+  assert.deepEqual(a.doiGi, []);
+  const sai = 'Hiệu suất 80%, $a=2,5$';
+  const m1 = tuSuaVanBan(sai).text;
+  assert.equal(tuSuaVanBan(m1).text, m1);
+});
+
+test('tuSuaVanBan không tự đoán khi công thức bị lẻ $', () => {
+  const hong = 'Cho $v=5 m/s và 80%';
+  assert.equal(tuSuaVanBan(hong).text, hong);
+});
+
+test('tuSuaVanBan giữ & trong bảng, không thoát nhầm', () => {
+  const bang = '\\begin{tabular}{cc} a & b \\end{tabular}';
+  assert.equal(tuSuaVanBan(bang).text, bang);
+});
+
+test('tuSuaVanBan bỏ qua tùy chọn đã tắt', () => {
+  const s = 'Cho $g=9,8$ và $m=5 kg$';
+  assert.equal(tuSuaVanBan(s, { phayThapPhan: false, donVi: false }).text, s);
+  assert.equal(tuSuaVanBan(s, { donVi: false }).text, 'Cho $g=9{,}8$ và $m=5 kg$');
+});
+
+test('tuSuaPhuongAn bỏ nhãn lặp', () => {
+  assert.equal(tuSuaPhuongAn('A. $5\\,\\mathrm{m}$').text, '$5\\,\\mathrm{m}$');
+  assert.equal(tuSuaPhuongAn('(B) hai').text, 'hai');
+  assert.equal(tuSuaPhuongAn('Axit mạnh').text, 'Axit mạnh');
+});
+
+test('tuSuaCau sửa nội dung, phương án, lời giải, không đổi đáp án và id', () => {
+  const c: CauKiem = {
+    id: 'x1',
+    dang: 'nhieu_lua_chon',
+    noiDung: 'Hiệu suất 80% .',
+    phuongAn: ['A. một', 'B. hai', 'C. ba', 'D. bốn'],
+    dapAn: 'B',
+    loiGiai: 'Vì $g=9,8$.',
+  };
+  const { cau: moi, doiGi } = tuSuaCau(c);
+  assert.equal(moi.id, 'x1');
+  assert.equal(moi.dapAn, 'B');
+  assert.equal(moi.noiDung, 'Hiệu suất 80\\%.');
+  assert.deepEqual(moi.phuongAn, ['một', 'hai', 'ba', 'bốn']);
+  assert.equal(moi.loiGiai, 'Vì $g=9{,}8$.');
+  assert.ok(doiGi.length >= 3);
+  assert.equal(c.noiDung, 'Hiệu suất 80% .'); // không sửa đối tượng gốc
+});
+
+test('chịu được dữ liệu rác', () => {
+  assert.doesNotThrow(() => kiemLoiDe(null as never));
+  assert.doesNotThrow(() => kiemLoiDe([null, undefined, 5, {}, { id: 'a' }, { id: 'b', noiDung: 7 }] as never));
+  assert.doesNotThrow(() => kiemLoiDe([{ id: 'a', noiDung: 'x', phuongAn: 'không phải mảng' as never }]));
+  assert.doesNotThrow(() => kiemLoiDe([{ id: 'a', noiDung: 'x', phuongAn: [null, 3] as never, dapAn: 5 as never }]));
+  assert.equal(tuSuaVanBan(undefined as never).text, '');
+  assert.doesNotThrow(() => tuSuaPhuongAn(null as never));
+});
+
+test('hiệu năng: đề 200 câu chạy dưới 1 giây', () => {
+  const ds = Array.from({ length: 200 }, (_, i) =>
+    cau(`q${i}`, `Một vật có khối lượng $m=${i + 1}{,}5\\,\\mathrm{kg}$ chịu lực $F=${i}\\,\\mathrm{N}$, hiệu suất 80\\%. Tính gia tốc.`, {
+      dang: 'nhieu_lua_chon',
+      phuongAn: ['$1$', '$2$', '$3$', '$4$'],
+      dapAn: 'A',
+      loiGiai: 'Dùng $a=F/m$.',
+    }),
+  );
+  const t = Date.now();
+  kiemLoiDe(ds);
+  assert.ok(Date.now() - t < 1000);
+});
+===== END FILE =====
+
+Chạy: npx tsx --test src/utils/examLint.test.ts  → phải đạt 27/27. Nếu một test lỗi, KHÔNG sửa test; sửa cách bạn chép file.
+
+Giao diện lõi (để dùng ở bước sau):
+- kiemLoiDe(cau: CauKiem[], opts?) → { loi: LoiDe[], tomTat: { loi, canhBao, goiY } }. Mỗi LoiDe có ma, muc ('loi' | 'canh_bao' | 'goi_y'), cauId (null nếu lỗi của cả đề), truong ('noiDung' | 'phuongAn' | 'loiGiai' | 'de'), thongDiep (tiếng Việt, nói rõ cách sửa), trich (đoạn có lỗi) và coTheTuSua.
+- tuSuaCau(cau, opts?) → { cau: bản đã sửa, doiGi: string[] }. Không sửa đối tượng gốc; giữ nguyên id và đáp án.
+- CauKiem = { id, dang?, noiDung, phuongAn?, dapAn?, loiGiai? }. CauHoi của app tương thích; dùng một hàm chuyển nhỏ nếu tên trường khác (đọc kiểu CauHoi trong src/types/exam.ts và cấu trúc phương án của câu Đúng/Sai trước khi ghép).
+
+----------------------------------------------------------------------------------------------------
+BƯỚC 2. PANEL "KIỂM LỖI ĐỀ" (file mới src/components/ExamLintPanel.tsx)
+----------------------------------------------------------------------------------------------------
+Props: { cauHoi: CauHoi[]; onSua: (id: string, cauMoi: CauHoi) => void; onSuaTatCa: (ds: CauHoi[]) => void }.
+Hiển thị:
+- Dòng tóm tắt dùng chip: "{n} lỗi" (chip-bad), "{n} cảnh báo" (chip-warn), "{n} gợi ý" (chip-neutral). Nếu không có gì: chip-ok "Đề sạch, không phát hiện lỗi".
+- Lỗi cấp đề (cauId = null) hiện trước, rồi nhóm theo câu "Câu k". Mỗi lỗi một dòng: biểu tượng theo mức, thongDiep, và đoạn "trich" trong khung chữ đơn cách (font-mono, nền slate-50).
+- Nút "Sửa tự động" ở từng câu có lỗi coTheTuSua; nút "Sửa tất cả an toàn" ở đầu panel. Sau khi sửa, chạy lại kiemLoiDe ngay và hiện "Đã sửa: {doiGi}" trong 5 giây (role="status").
+- Có công tắc "Quy ước dấu thập phân: phẩy / chấm" (mặc định phẩy, lưu localStorage khóa 'rade_toan_li_hoa_lint_decimal').
+- Gợi ý (goi_y) mặc định thu gọn vào mục "Gợi ý trình bày ({n})".
+
+----------------------------------------------------------------------------------------------------
+BƯỚC 3. NỐI VÀO LUỒNG XUẤT
+----------------------------------------------------------------------------------------------------
+1. Trong tab "Soạn câu hỏi", đặt <ExamLintPanel> ngay dưới khối "Cổng kiểm tra chất lượng" (thu gọn mặc định nếu đề sạch).
+2. Trước các thao tác "Mở trong Overleaf", "Tải .zip", "Xuất .tex": gọi kiemLoiDe. Nếu có lỗi mức 'loi', mở hộp xác nhận (dùng ExportConfirmModal hiện có hoặc modal tương tự) với nội dung: "Phát hiện {n} lỗi có thể làm PDF không biên dịch được." và 3 nút: "Sửa tự động rồi xuất" (nút chính), "Xem lỗi" (cuộn tới panel), "Vẫn xuất". Nếu chỉ có cảnh báo/gợi ý thì xuất bình thường và hiện một dòng "Còn {n} cảnh báo" bên cạnh nút.
+3. Làm tương tự ở tab "Theo tài liệu & ma trận" trước khi xuất .doc/.tex nếu luồng đó có danh sách câu hỏi tương tự.
+
+----------------------------------------------------------------------------------------------------
+NGHIỆM THU
+----------------------------------------------------------------------------------------------------
+[ ] tsc sạch; toàn bộ test đạt, trong đó examLint 27/27.
+[ ] Tạo một câu thử có nội dung "Hiệu suất 80% , xe chạy 60 Km, lấy g = 9,8" và một câu khác "Lấy g = 10": panel hiện cảnh báo g không nhất quán (nêu rõ câu nào dùng giá trị nào) và lỗi % chưa thoát; bấm "Sửa tất cả an toàn" thì lỗi % và đơn vị biến mất, riêng cảnh báo g còn lại (vì không được tự đoán).
+[ ] Đề sạch: panel hiện chip "Đề sạch" và việc xuất không bị chặn.
+[ ] Đề có $ lẻ: hộp xác nhận hiện khi bấm "Mở trong Overleaf"; chọn "Vẫn xuất" thì xuất như cũ.
+[ ] Không có request mạng mới nào khi chạy kiểm lỗi (mở thẻ Network để kiểm).
+[ ] Với đề 50 câu, panel cập nhật không giật (kiểm lỗi < 50 ms).

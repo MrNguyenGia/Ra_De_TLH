@@ -1,0 +1,1263 @@
+PROMPT BƯỚC 7D: MÁY CHỦ /api/exam-import VÀ MÀN HÌNH "NHẬP ĐỀ CÓ SẴN"
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build)
+
+BỐI CẢNH CHUNG CỦA BƯỚC 7 "NHẬP ĐỀ CÓ SẴN"
+Thầy cô tải một đề có sẵn (Word .docx, PDF, ảnh chụp). App phải chép lại đúng từng câu sang dữ liệu của app (LaTeX, đáp án, hình) để trộn đề và xuất Overleaf. Nguyên tắc: CHÉP TRUNG THÀNH, không viết lại, không giải, không sửa số liệu.
+Tiết kiệm lượt Gemini: Word/PDF có chữ được đọc và tách bằng MÃ (0 lượt Gemini, kể cả công thức Word OMML). Gemini chỉ dùng cho (a) ảnh chụp/bản scan, (b) câu máy tách chưa chắc, (c) câu có công thức viết dạng chữ cần đổi sang LaTeX, (d) vẽ lại hình. Mọi kết quả của AI đều được đối chiếu số liệu và từ khóa với văn bản gốc; nếu AI làm lệch thì giữ bản máy đọc và gắn cờ "Cần sửa".
+Bước 7 (bản có "Nạp hình" và AI đọc hình) gồm 4 prompt, dán lần lượt 7A → 7B → 7C → 7D (mỗi prompt xong thì tsc phải sạch rồi mới sang prompt sau):
+  7A  Đọc tệp Word (miniXml.ts, docxExtract.ts)
+  7B  Bộ tách câu hỏi (examSegmenter.ts)
+  7C  Lớp nối với Gemini và đối chiếu trung thành (examImport.ts)
+  7D  Máy chủ /api/exam-import + màn hình "Nhập đề có sẵn" + gắn vào menu
+Điều kiện: đã áp dụng Bước 5B (có src/utils/examLint.ts với tuSuaVanBan, tuSuaPhuongAn).
+
+QUY TẮC KHI TẠO FILE TỪ PROMPT NÀY
+- Tạo file đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa dòng "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu đó). Không sửa, không "tối ưu", không đổi tên hàm, không thêm bớt dấu cách. Các ký tự ⟦ ⟧ và tiếng Việt có dấu phải giữ nguyên.
+- Không đổi file nào khác ngoài các file được nêu.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 7D
+----------------------------------------------------------------------------------------------------
+PHẦN 1. Máy chủ: thêm endpoint POST /api/exam-import vào server.ts.
+
+(a) Thêm HAI dòng import ngay sau dòng import figureImport (tìm dòng "from './src/utils/figureImport.ts'"; nếu đã có dòng import examImport từ lần trước thì thay bằng hai dòng này):
+import { metaTuDauDe, nhapDe, type AnhNhap, type GoiGeminiNhieuAnh } from './src/utils/examImport.ts';
+import { kiemTraYeuCauVeLai, veLaiHinh as veLaiHinhTuAnh } from './src/utils/figureRedraw.ts';
+
+(b) Dán khối sau vào server.ts, ngay TRƯỚC dòng app.post('/api/verify-question', ...). Khối gồm HAI endpoint: /api/exam-import và /api/figure-redraw (nút "Nạp hình"). Nếu server.ts đã có khối /api/exam-import cũ (bắt đầu bằng dòng chú thích "// Bước 7: nhập đề có sẵn") thì XÓA khối cũ đó trước, rồi dán khối mới. Khối này dùng các hàm đã có trong server.ts (createClientAbortController, getGeminiClient, generateJsonWithGemini, chuanHoaDanhSachCauHoi, chuanHoaVaApDungChinhSachHinh, chayCongChatLuongServer, chuyenMauLuuTruThanhMauHinh, formatGeminiErrorResponse); nếu trình biên dịch báo thiếu kiểu nào (MonHoc, MauHinh, MauHinhLuuTru, GeminiContentPart) thì import từ đúng nơi file khác trong server.ts đang import. Không chạy bước kiểm định AI (runAiTier: false) để không tốn thêm lượt Gemini.
+
+===== KHỐI CHÈN VÀO server.ts =====
+  // Bước 7: nhập đề có sẵn (Word/PDF có chữ đã được trình duyệt đọc thành văn bản; ảnh chụp gửi lên để AI chép lại).
+  // Không ghi nhật ký nội dung đề. Không chạy bước kiểm định AI (tier 3) để không tốn thêm lượt Gemini.
+  app.post('/api/exam-import', async (req, res) => {
+    try {
+      const body = req.body as {
+        mon?: unknown;
+        text?: unknown;
+        tenFile?: unknown;
+        cheDo?: unknown;
+        toiDaLanGoi?: unknown;
+        veLaiHinh?: unknown;
+        toiDaLanHinh?: unknown;
+        rateLimitPerMinute?: number;
+        anhHinh?: unknown;
+        trangAnh?: unknown;
+        mauTuyChinh?: MauHinhLuuTru[];
+      };
+      const mon: MonHoc = body?.mon === 'Toán' || body?.mon === 'Hóa học' ? body.mon : 'Vật lí';
+      // Giữ nguyên vị trí (null cho ảnh hỏng) vì chỉ số ảnh khớp với ⟦HÌNH k⟧ trong văn bản.
+      const docAnh = (v: unknown, toiDa: number): Array<AnhNhap | null> =>
+        Array.isArray(v)
+          ? v.slice(0, toiDa).map((a) =>
+              a &&
+              typeof (a as AnhNhap).mimeType === 'string' &&
+              typeof (a as AnhNhap).data === 'string'
+                ? { mimeType: (a as AnhNhap).mimeType, data: (a as AnhNhap).data }
+                : null,
+            )
+          : [];
+      const text = typeof body?.text === 'string' ? body.text.slice(0, 400000) : '';
+      const tenFile =
+        typeof body?.tenFile === 'string'
+          ? body.tenFile.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80)
+          : undefined;
+      const extraTemplates: MauHinh[] = Array.isArray(body?.mauTuyChinh)
+        ? body.mauTuyChinh
+            .filter((m) => m && typeof m.ma === 'string' && typeof m.ten === 'string' && typeof m.maTikZ === 'string')
+            .map(chuyenMauLuuTruThanhMauHinh)
+        : [];
+
+      updateGeminiQueueRateLimit(body?.rateLimitPerMinute);
+      const abortController = createClientAbortController(res);
+      const ai = getGeminiClient(90000);
+      const goi: GoiGeminiNhieuAnh = async ({ system, user, schema, anh }) => {
+        const parts: GeminiContentPart[] = [{ text: user }];
+        for (const a of anh) parts.push({ inlineData: { mimeType: a.mimeType, data: a.data } });
+        return (
+          (await generateJsonWithGemini(ai, { parts }, system, schema, {
+            signal: abortController.signal,
+          })) || '{}'
+        );
+      };
+      const kq = await nhapDe(
+        {
+          mon,
+          text,
+          anhHinh: docAnh(body?.anhHinh, 12),
+          trangAnh: docAnh(body?.trangAnh, 24).filter((a): a is AnhNhap => !!a),
+          cheDo: body?.cheDo === 'chi_ma' ? 'chi_ma' : 'tu_dong',
+          toiDaLanGoi: typeof body?.toiDaLanGoi === 'number' ? body.toiDaLanGoi : undefined,
+          veLaiHinh: body?.veLaiHinh !== false,
+          toiDaLanHinh: typeof body?.toiDaLanHinh === 'number' ? body.toiDaLanHinh : undefined,
+        },
+        goi,
+        tenFile,
+      );
+      if (!kq.ok) {
+        res.status(422).json({ error: kq.errors.join(' '), canhBao: kq.canhBao });
+        return;
+      }
+
+      const rawQuestions = chuanHoaVaApDungChinhSachHinh(
+        chuanHoaDanhSachCauHoi(
+          kq.cau.map((c) => c.raw),
+          extraTemplates,
+        ),
+        undefined,
+      );
+      const gated = await chayCongChatLuongServer(ai, rawQuestions, {
+        mon,
+        extraTemplates,
+        tuDongGanHinh: false,
+        runAiTier: false,
+      });
+      const bao = kq.cau.map((c) => ({
+        so: c.so,
+        doTinCay: c.doTinCay,
+        ghiChu: c.ghiChu,
+        xuLy: c.xuLy,
+        trungThanh: c.trungThanh,
+        hinhGoc: c.hinhGoc,
+        canXem: c.canXem,
+        coHinh: c.coHinh,
+      }));
+      res.json({
+        questions: gated.questions,
+        bao,
+        dau: kq.dau,
+        meta: metaTuDauDe(kq.dau),
+        canhBao: kq.canhBao,
+        soLanGoi: kq.soLanGoi,
+        thongKe: kq.thongKe,
+        cheDo: kq.cheDo,
+        qualityReport: gated.report,
+      });
+    } catch (err) {
+      const { httpStatus, message } = formatGeminiErrorResponse(
+        err,
+        'Không thể nhập đề bằng Gemini API.',
+      );
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+
+  // Bước 7b: "Nạp hình" cho một câu: AI đọc ảnh (ảnh gốc hoặc ảnh thầy cô chọn) rồi viết mã TikZ.
+  // Không ghi nhật ký nội dung câu hỏi/ảnh; đi qua hàng đợi 429 của giao diện như các lệnh Gemini khác.
+  app.post('/api/figure-redraw', async (req, res) => {
+    try {
+      const body = req.body as {
+        mon?: unknown;
+        anh?: unknown;
+        noiDungCau?: unknown;
+        phuongAn?: unknown;
+        goiY?: unknown;
+        maHienTai?: unknown;
+        chiDan?: unknown;
+        rateLimitPerMinute?: number;
+      };
+      const mon: MonHoc = body?.mon === 'Toán' || body?.mon === 'Hóa học' ? body.mon : 'Vật lí';
+      const anh: AnhNhap[] = Array.isArray(body?.anh)
+        ? body.anh
+            .slice(0, 4)
+            .filter(
+              (a): a is AnhNhap =>
+                !!a && typeof (a as AnhNhap).mimeType === 'string' && typeof (a as AnhNhap).data === 'string',
+            )
+            .map((a) => ({ mimeType: a.mimeType, data: a.data }))
+        : [];
+      const chuoi = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+      const yeuCau = {
+        mon,
+        anh,
+        noiDungCau: chuoi(body?.noiDungCau, 4000),
+        phuongAn: Array.isArray(body?.phuongAn)
+          ? body.phuongAn.filter((p): p is string => typeof p === 'string').slice(0, 8).map((p) => p.slice(0, 500))
+          : undefined,
+        goiY: chuoi(body?.goiY, 2000),
+        maHienTai: chuoi(body?.maHienTai, 20000),
+        chiDanViTri: chuoi(body?.chiDan, 500),
+      };
+      const loi = kiemTraYeuCauVeLai(yeuCau);
+      if (loi.length) {
+        res.status(422).json({ error: loi.join(' ') });
+        return;
+      }
+      updateGeminiQueueRateLimit(body?.rateLimitPerMinute);
+      const abortController = createClientAbortController(res);
+      const ai = getGeminiClient(90000);
+      const goi: GoiGeminiNhieuAnh = async ({ system, user, schema, anh: danhSachAnh }) => {
+        const parts: GeminiContentPart[] = [{ text: user }];
+        for (const a of danhSachAnh) parts.push({ inlineData: { mimeType: a.mimeType, data: a.data } });
+        return (
+          (await generateJsonWithGemini(ai, { parts }, system, schema, {
+            signal: abortController.signal,
+          })) || '{}'
+        );
+      };
+      const kq = await veLaiHinhTuAnh(yeuCau, goi);
+      if (!kq.ok || !kq.hinh) {
+        res.status(422).json({ error: kq.errors.join(' ') || 'AI chưa vẽ lại được hình.', canhBao: kq.canhBao });
+        return;
+      }
+      res.json({
+        hinh: kq.hinh,
+        phanTich: kq.phanTich,
+        doTinCay: kq.doTinCay,
+        canhBao: kq.canhBao,
+        soLanGoi: kq.soLanGoi,
+      });
+    } catch (err) {
+      const { httpStatus, message } = formatGeminiErrorResponse(err, 'Không thể vẽ lại hình bằng Gemini API.');
+      res.status(httpStatus).json({ error: message });
+    }
+  });
+===== HẾT KHỐI =====
+
+(c) Giới hạn body của express.json đã là 30 MB; giữ nguyên.
+
+PHẦN 2. Ba file (đã có từ lần trước thì ghi đè bằng bản mới):
+
+===== FILE: src/utils/examImportClient.ts =====
+// Nhập đề có sẵn (Bước 7), phía trình duyệt: đọc tệp thành dữ liệu gửi lên /api/exam-import,
+// rồi ghép kết quả vào danh sách câu hỏi và đầu đề của app. Không gọi Gemini trực tiếp.
+
+import type { CauHoi, HinhCauHoi, MonHoc } from '../types/exam.ts';
+import type { ExamMeta } from '../lib/examTemplate.d.ts';
+import { docTepDocx } from './docxExtract.ts';
+import { xacDinhLoaiTep, xuLyTepTaiLieu } from './documentExtract.ts';
+import type { AnhNhap, CachXuLy, CheDoNhap, MetaTuDe } from './examImport.ts';
+import { hinhTuMaTikZ } from './figureRedraw.ts';
+
+export const TOI_DA_TEP_ANH = 12;
+export const TOI_DA_BYTE_TEP = 40 * 1024 * 1024;
+export const DUOI_TEP_CHAP_NHAN = '.docx,.pdf,.png,.jpg,.jpeg,.webp,.txt,.md';
+
+export interface NguonDeNhap {
+  tenFile: string;
+  loai: 'word' | 'pdf' | 'anh' | 'van_ban';
+  text: string;
+  anhHinh: Array<AnhNhap | null>;
+  trangAnh: AnhNhap[];
+  canhBao: string[];
+  /** Ảnh để hiển thị xem trước (data URL) theo chỉ số hình gốc, bắt đầu từ 1 → phần tử 0. */
+  xemTruocHinh: Array<string | null>;
+}
+
+export class LoiNhapDe extends Error {}
+
+const ngan = (s: string, n = 60) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+export async function docNguonDe(files: File[]): Promise<NguonDeNhap> {
+  if (files.length === 0) throw new LoiNhapDe('Chưa chọn tệp nào.');
+  for (const f of files) {
+    if (f.size > TOI_DA_BYTE_TEP) throw new LoiNhapDe(`Tệp "${ngan(f.name)}" lớn hơn 40 MB; hãy chia nhỏ tệp.`);
+    if (/\.doc$/i.test(f.name)) {
+      throw new LoiNhapDe(`Tệp "${ngan(f.name)}" là Word cũ (.doc). Hãy mở bằng Word, chọn Lưu thành (Save as) .docx hoặc PDF rồi tải lại.`);
+    }
+  }
+  const loai = files.map((f) => xacDinhLoaiTep(f.name, f.type));
+  if (loai.some((l) => l === null)) {
+    throw new LoiNhapDe('Chỉ nhận Word (.docx), PDF, ảnh (PNG/JPG/WebP) hoặc văn bản (.txt).');
+  }
+  if (files.length > 1) {
+    if (loai.some((l) => l !== 'anh')) throw new LoiNhapDe('Tải nhiều tệp cùng lúc chỉ dành cho ảnh chụp các trang của một đề. Với Word/PDF hãy tải từng tệp.');
+    if (files.length > TOI_DA_TEP_ANH) throw new LoiNhapDe(`Tối đa ${TOI_DA_TEP_ANH} ảnh cho một đề.`);
+    const trang: AnhNhap[] = [];
+    for (const f of [...files].sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }))) {
+      const n = await xuLyTepTaiLieu(f);
+      if (n.base64Data) trang.push({ mimeType: n.mimeType, data: n.base64Data });
+    }
+    return {
+      tenFile: `${files.length} ảnh`, loai: 'anh', text: '', anhHinh: [], trangAnh: trang,
+      canhBao: ['Các ảnh được đọc theo thứ tự tên tệp. Hãy đặt tên 1, 2, 3... để đúng thứ tự trang.'],
+      xemTruocHinh: [],
+    };
+  }
+
+  const f = files[0];
+  const l = loai[0];
+  if (l === 'word') {
+    const k = await docTepDocx(await f.arrayBuffer());
+    if (!k.text.trim()) throw new LoiNhapDe(`Không đọc được chữ nào trong "${ngan(f.name)}". Nếu đề là ảnh dán trong Word, hãy xuất PDF hoặc chụp ảnh rồi tải lên.`);
+    const dai = k.anh.reduce((m, a) => Math.max(m, a.stt), k.hinh.length);
+    const anhHinh: Array<AnhNhap | null> = Array.from({ length: dai }, () => null);
+    const xem: Array<string | null> = Array.from({ length: dai }, () => null);
+    for (const a of k.anh) {
+      anhHinh[a.stt - 1] = { mimeType: a.mimeType, data: a.data };
+      xem[a.stt - 1] = `data:${a.mimeType};base64,${a.data}`;
+    }
+    return { tenFile: f.name, loai: 'word', text: k.text, anhHinh, trangAnh: [], canhBao: k.canhBao, xemTruocHinh: xem };
+  }
+  const n = await xuLyTepTaiLieu(f);
+  if (l === 'anh') {
+    return { tenFile: f.name, loai: 'anh', text: '', anhHinh: [], trangAnh: n.base64Data ? [{ mimeType: n.mimeType, data: n.base64Data }] : [], canhBao: [], xemTruocHinh: [] };
+  }
+  if (l === 'pdf') {
+    const text = (n.extractedText ?? '').trim();
+    const scan = (n.scanPages ?? []).map((p) => ({ mimeType: p.mimeType, data: p.data }));
+    const canhBao: string[] = [];
+    if (text.replace(/\s/g, '').length >= 200) {
+      if (scan.length) canhBao.push(`PDF có ${scan.length} trang là ảnh (không có chữ) nên chưa được đọc. Nếu các trang đó có câu hỏi, hãy chụp/xuất riêng rồi nhập thêm.`);
+      canhBao.push('PDF thường làm mất công thức (phân số, căn, chỉ số). Nếu có bản Word (.docx), nhập bằng Word sẽ chính xác hơn.');
+      return { tenFile: f.name, loai: 'pdf', text, anhHinh: [], trangAnh: [], canhBao, xemTruocHinh: [] };
+    }
+    if (scan.length === 0) throw new LoiNhapDe(`Không đọc được nội dung của "${ngan(f.name)}".`);
+    return { tenFile: f.name, loai: 'pdf', text: '', anhHinh: [], trangAnh: scan, canhBao: ['PDF là bản scan: AI sẽ đọc từ ảnh các trang nên cần soát lại từng câu.'], xemTruocHinh: [] };
+  }
+  const text = (n.extractedText ?? '').trim();
+  return { tenFile: f.name, loai: 'van_ban', text, anhHinh: [], trangAnh: [], canhBao: [], xemTruocHinh: [] };
+}
+
+// ---------- gửi lên máy chủ ----------
+
+export interface BaoCaoCauNhap {
+  so: number;
+  doTinCay: number;
+  ghiChu: string[];
+  xuLy: CachXuLy;
+  trungThanh: boolean | null;
+  hinhGoc: number[];
+  canXem: boolean;
+  /** Câu có hình (đã vẽ lại hoặc chưa). */
+  coHinh?: boolean;
+}
+
+export interface PhanHoiNhapDe {
+  questions: CauHoi[];
+  bao: BaoCaoCauNhap[];
+  meta: MetaTuDe;
+  canhBao: string[];
+  soLanGoi: number;
+  thongKe: { tong: number; bangMa: number; bangAI: number; canXem: number; khongDoiChieuDuoc: number };
+  cheDo: 'van_ban' | 'anh';
+}
+
+export function taoBodyNhapDe(
+  nguon: NguonDeNhap,
+  opts: { mon: MonHoc; cheDo: CheDoNhap; veLaiHinh: boolean; mauTuyChinh?: unknown; rateLimitPerMinute?: number },
+): Record<string, unknown> {
+  return {
+    mon: opts.mon,
+    text: nguon.text,
+    tenFile: nguon.tenFile,
+    cheDo: opts.cheDo,
+    veLaiHinh: opts.veLaiHinh,
+    anhHinh: nguon.anhHinh,
+    trangAnh: nguon.trangAnh,
+    mauTuyChinh: opts.mauTuyChinh,
+    rateLimitPerMinute: opts.rateLimitPerMinute,
+  };
+}
+
+export async function guiNhapDe(
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<PhanHoiNhapDe> {
+  const res = await fetchFn('/api/exam-import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new LoiNhapDe(typeof d.error === 'string' && d.error ? d.error : `Máy chủ trả lỗi ${res.status}. Vui lòng thử lại.`);
+  }
+  if (!Array.isArray(d.questions) || d.questions.length === 0 || !Array.isArray(d.bao)) {
+    throw new LoiNhapDe('Không nhận được câu hỏi hợp lệ từ máy chủ.');
+  }
+  return d as unknown as PhanHoiNhapDe;
+}
+
+// ---------- "Nạp hình" cho từng câu (Bước 7b) ----------
+
+export interface KetQuaNapHinh {
+  hinh: HinhCauHoi;
+  phanTich?: string;
+  doTinCay?: number;
+  canhBao: string[];
+}
+
+export interface YeuCauNapHinh {
+  mon: MonHoc;
+  anh: AnhNhap[];
+  noiDungCau?: string;
+  phuongAn?: string[];
+  goiY?: string;
+  maHienTai?: string;
+  rateLimitPerMinute?: number;
+}
+
+/** Nhờ AI đọc ảnh (ảnh gốc của câu hoặc ảnh thầy cô chọn) và viết mã TikZ cho một câu. */
+export async function guiVeLaiHinh(
+  yc: YeuCauNapHinh,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<KetQuaNapHinh> {
+  const res = await fetchFn('/api/figure-redraw', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(yc),
+    signal,
+  });
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new LoiNhapDe(typeof d.error === 'string' && d.error ? d.error : `Máy chủ trả lỗi ${res.status}. Vui lòng thử lại.`);
+  }
+  const h = d.hinh as HinhCauHoi | undefined;
+  if (!h || typeof h.maTikZTuViet !== 'string' || !h.maTikZTuViet.trim()) {
+    throw new LoiNhapDe('Không nhận được mã hình hợp lệ từ máy chủ.');
+  }
+  return {
+    hinh: h,
+    phanTich: typeof d.phanTich === 'string' ? d.phanTich : undefined,
+    doTinCay: typeof d.doTinCay === 'number' ? d.doTinCay : undefined,
+    canhBao: Array.isArray(d.canhBao) ? d.canhBao.filter((x): x is string => typeof x === 'string') : [],
+  };
+}
+
+/** Thầy cô dán mã TikZ: kiểm ngay trong trình duyệt, không tốn lượt Gemini. */
+export function napHinhTuMa(ma: string, moTaHinh?: string): { hinh?: HinhCauHoi; errors: string[]; warnings: string[] } {
+  const r = hinhTuMaTikZ(ma, { moTaHinh });
+  return { hinh: r.hinh as HinhCauHoi | undefined, errors: r.errors, warnings: r.warnings };
+}
+
+/** Gắn hoặc gỡ hình của một câu, giữ nguyên mọi phần khác. */
+export function datHinhChoCau(q: CauHoi, hinh: HinhCauHoi | null): CauHoi {
+  const { hinh: _bo, ...con } = q as CauHoi & { hinh?: HinhCauHoi };
+  return (hinh ? { ...con, hinh } : con) as CauHoi;
+}
+
+/** Đọc một ảnh người dùng chọn thành AnhNhap + data URL xem trước. */
+export async function docAnhNap(file: File): Promise<{ anh: AnhNhap; xem: string }> {
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) throw new LoiNhapDe('Chỉ nhận ảnh PNG, JPEG hoặc WebP.');
+  if (file.size > 6 * 1024 * 1024) throw new LoiNhapDe('Ảnh lớn hơn 6 MB; hãy cắt riêng phần hình.');
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  const data = btoa(bin);
+  return { anh: { mimeType: file.type, data }, xem: `data:${file.type};base64,${data}` };
+}
+
+// ---------- ghép vào danh sách và đầu đề ----------
+
+export type CheDoGhep = 'them' | 'thay';
+
+export function ghepCauNhap(daCo: CauHoi[], moi: CauHoi[], chon: ReadonlySet<number>, cheDo: CheDoGhep): CauHoi[] {
+  const chonLai = moi.filter((_, i) => chon.has(i));
+  const nen = cheDo === 'thay' ? [] : daCo;
+  const dung = new Set(nen.map((q) => q.id));
+  const them = chonLai.map((q, i) => {
+    let id = q.id || `nhap_${Date.now().toString(36)}_${i}`;
+    while (dung.has(id)) id = `${id}_n`;
+    dung.add(id);
+    return id === q.id ? q : { ...q, id };
+  });
+  return [...nen, ...them];
+}
+
+export const TRUONG_META: Array<{ khoa: keyof ExamMeta; nhan: string }> = [
+  { khoa: 'soGD', nhan: 'Sở GD&ĐT' },
+  { khoa: 'truong', nhan: 'Trường' },
+  { khoa: 'tenDe', nhan: 'Tên đề' },
+  { khoa: 'namHoc', nhan: 'Năm học' },
+  { khoa: 'monLop', nhan: 'Môn – Lớp' },
+  { khoa: 'thoiGian', nhan: 'Thời gian' },
+  { khoa: 'loaiDe', nhan: 'Loại đề' },
+  { khoa: 'maDe', nhan: 'Mã đề' },
+];
+
+/** Chỉ ghi đè những trường thầy cô tích chọn và đề thật sự có. */
+export function apDungMeta(hienTai: ExamMeta, tuDe: MetaTuDe, chon: ReadonlySet<keyof ExamMeta>): ExamMeta {
+  const kq: ExamMeta = { ...hienTai };
+  for (const { khoa } of TRUONG_META) {
+    const v = tuDe[khoa as keyof MetaTuDe];
+    if (chon.has(khoa) && typeof v === 'string' && v.trim()) kq[khoa] = v.trim();
+  }
+  return kq;
+}
+
+export function nhanTinCay(doTinCay: number, trungThanh: boolean | null): { nhan: string; mau: 'ok' | 'warn' | 'bad' } {
+  if (trungThanh === false || doTinCay < 0.5) return { nhan: 'Cần sửa', mau: 'bad' };
+  if (doTinCay < 0.75 || trungThanh === null) return { nhan: 'Cần xem', mau: 'warn' };
+  return { nhan: 'Đáng tin', mau: 'ok' };
+}
+===== HẾT FILE: src/utils/examImportClient.ts =====
+
+===== FILE: src/components/NapHinhCauNhap.tsx =====
+// "Nạp hình" cho một câu trong màn Nhập đề có sẵn (Bước 7b): ngay cạnh hình gốc,
+// thầy cô chọn một trong ba cách: AI đọc ảnh rồi viết TikZ, dán mã TikZ, hoặc gỡ hình.
+import { useRef, useState } from 'react';
+import { AlertCircle, ImageUp, Loader2, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import type { CauHoi, HinhCauHoi, MonHoc, ThongSoGiaTri } from '../types/exam.ts';
+import type { AnhNhap } from '../utils/examImport.ts';
+import { docAnhNap, guiVeLaiHinh, napHinhTuMa } from '../utils/examImportClient.ts';
+import { DiagramPreview } from './DiagramPreview.tsx';
+
+interface NguonAnh {
+  khoa: string;
+  nhan: string;
+  anh: AnhNhap | null;
+  xem: string;
+}
+
+export interface NapHinhCauNhapProps {
+  mon: MonHoc;
+  rateLimitPerMinute?: number;
+  cau: CauHoi;
+  /** Ảnh gốc của câu (đã trích từ tệp), theo số hình trong đề. */
+  anhGoc: Array<{ stt: number; xem: string; anh: AnhNhap | null }>;
+  onDoiHinh: (hinh: HinhCauHoi | null) => void;
+  /** Mở sẵn khi câu có hình mà chưa có mã TikZ. */
+  moSan?: boolean;
+}
+
+export function NapHinhCauNhap({ mon, rateLimitPerMinute, cau, anhGoc, onDoiHinh, moSan = false }: NapHinhCauNhapProps) {
+  const [mo, setMo] = useState(moSan);
+  const [anhRieng, setAnhRieng] = useState<NguonAnh[]>([]);
+  const [chonKhoa, setChonKhoa] = useState<string | null>(null);
+  const [goiY, setGoiY] = useState('');
+  const [ma, setMa] = useState('');
+  const [dang, setDang] = useState(false);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [tin, setTin] = useState<string | null>(null);
+  const huyRef = useRef<AbortController | null>(null);
+
+  const cacNguon: NguonAnh[] = [
+    ...anhGoc.map((a) => ({ khoa: `goc${a.stt}`, nhan: `Hình gốc ${a.stt}`, anh: a.anh, xem: a.xem })),
+    ...anhRieng,
+  ].filter((n) => !!n.anh);
+  const dangChon = cacNguon.find((n) => n.khoa === chonKhoa) ?? cacNguon[0] ?? null;
+
+  const themAnh = async (f: File | undefined) => {
+    if (!f) return;
+    setLoi(null);
+    try {
+      const { anh, xem } = await docAnhNap(f);
+      const khoa = `rieng${Date.now()}`;
+      setAnhRieng((d) => [...d, { khoa, nhan: f.name.length > 24 ? f.name.slice(0, 23) + '…' : f.name, anh, xem }]);
+      setChonKhoa(khoa);
+    } catch (e) {
+      setLoi(e instanceof Error ? e.message : 'Không đọc được ảnh.');
+    }
+  };
+
+  const aiVe = async () => {
+    if (!dangChon?.anh) return;
+    setLoi(null);
+    setTin(null);
+    setDang(true);
+    huyRef.current?.abort();
+    const ac = new AbortController();
+    huyRef.current = ac;
+    try {
+      const kq = await guiVeLaiHinh(
+        {
+          mon,
+          anh: [dangChon.anh],
+          noiDungCau: cau.noiDung,
+          phuongAn: cau.phuongAn,
+          goiY: goiY.trim() || undefined,
+          maHienTai: cau.hinh?.maTikZTuViet || undefined,
+          rateLimitPerMinute,
+        },
+        ac.signal,
+      );
+      onDoiHinh(kq.hinh);
+      setMa('');
+      setTin(
+        `AI đã vẽ lại hình${typeof kq.doTinCay === 'number' ? ` (tự đánh giá giống ${Math.round(kq.doTinCay * 100)}%)` : ''}. Hãy so với ảnh gốc; chưa giống thì ghi gợi ý rồi bấm vẽ lại.`,
+      );
+    } catch (e) {
+      setLoi(ac.signal.aborted ? 'Đã dừng.' : e instanceof Error ? e.message : 'AI chưa vẽ lại được hình.');
+    } finally {
+      setDang(false);
+    }
+  };
+
+  const dungMa = () => {
+    setLoi(null);
+    setTin(null);
+    const r = napHinhTuMa(ma);
+    if (!r.hinh) {
+      setLoi(r.errors.join(' ') || 'Mã TikZ chưa dùng được.');
+      return;
+    }
+    onDoiHinh(r.hinh);
+    setMa('');
+    setTin(`Đã nạp hình từ mã TikZ.${r.warnings.length ? ' Lưu ý: ' + r.warnings.join(' ') : ''}`);
+  };
+
+  const goHinh = () => {
+    setLoi(null);
+    setTin('Đã gỡ hình khỏi câu này.');
+    onDoiHinh(null);
+  };
+
+  if (!mo) {
+    return (
+      <div className="mt-2">
+        <button type="button" className="btn-tint-blue h-9 px-3 text-sm" onClick={() => setMo(true)} data-testid="nap-hinh-mo">
+          <ImageUp className="h-4 w-4" aria-hidden /> Nạp hình{cau.hinh ? ' (đã có hình)' : ''}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3" data-testid="nap-hinh">
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-bold text-ink">Nạp hình cho câu này</h3>
+        <span className="grow" />
+        <button type="button" className="btn-secondary h-8 px-2 text-xs" onClick={() => setMo(false)} aria-label="Thu gọn Nạp hình">
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </div>
+
+      <div className="mt-2 grid gap-3 md:grid-cols-2">
+        <div>
+          <p className="text-xs font-semibold text-ink-3">Ảnh để AI đọc</p>
+          {cacNguon.length > 0 ? (
+            <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Chọn ảnh để AI đọc">
+              {cacNguon.map((n) => (
+                <label
+                  key={n.khoa}
+                  className={`cursor-pointer rounded-lg border bg-white p-1 ${dangChon?.khoa === n.khoa ? 'border-brand ring-2 ring-brand/30' : 'border-line'}`}
+                >
+                  <input
+                    type="radio"
+                    name={`anh-${cau.id}`}
+                    className="sr-only"
+                    checked={dangChon?.khoa === n.khoa}
+                    onChange={() => setChonKhoa(n.khoa)}
+                  />
+                  <img src={n.xem} alt={`${n.nhan} trong đề`} className="max-h-28 max-w-40 object-contain" />
+                  <span className="block px-1 text-[11px] text-ink-3">{n.nhan}</span>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-1 text-xs text-ink-3">
+              Chưa có ảnh hình của câu này (máy không tách được). Hãy chụp/cắt riêng phần hình rồi chọn ảnh bên dưới.
+            </p>
+          )}
+          <label className="btn-secondary mt-2 inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 text-sm">
+            <ImageUp className="h-4 w-4" aria-hidden /> Chọn ảnh hình khác
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              data-testid="nap-hinh-anh"
+              onChange={(e) => {
+                void themAnh(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <label className="mt-2 block text-xs font-semibold text-ink-3" htmlFor={`goiy-${cau.id}`}>
+            Gợi ý cho AI (không bắt buộc)
+          </label>
+          <textarea
+            id={`goiy-${cau.id}`}
+            value={goiY}
+            onChange={(e) => setGoiY(e.target.value)}
+            rows={2}
+            maxLength={1500}
+            placeholder="Ví dụ: đường (1) là x, (2) là v, (3) là a; trục hoành là t (s)"
+            className="control-input mt-1 w-full px-2 py-1.5 text-sm"
+            data-testid="nap-hinh-goi-y"
+          />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-primary h-10 px-3 text-sm"
+              disabled={!dangChon?.anh || dang}
+              onClick={() => void aiVe()}
+              data-testid="nap-hinh-ai"
+            >
+              {dang ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : cau.hinh ? <Wand2 className="h-4 w-4" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
+              {dang ? 'AI đang đọc hình…' : cau.hinh ? 'AI vẽ lại theo gợi ý' : 'AI đọc hình và vẽ'}
+            </button>
+            {dang && (
+              <button type="button" className="btn-secondary h-10 px-3 text-sm" onClick={() => huyRef.current?.abort()}>
+                <X className="h-4 w-4" aria-hidden /> Dừng
+              </button>
+            )}
+            {cau.hinh && (
+              <button type="button" className="btn-secondary h-10 px-3 text-sm" onClick={goHinh} data-testid="nap-hinh-go">
+                <Trash2 className="h-4 w-4" aria-hidden /> Gỡ hình
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <p className="text-xs font-semibold text-ink-3">Hình trong câu</p>
+          {cau.hinh && cau.hinh.maTikZTuViet ? (
+            <div className="mt-1 rounded-lg border border-line bg-white p-2" data-testid="nap-hinh-xem">
+              <DiagramPreview
+                maMau={cau.hinh.maMau}
+                thongSo={{} as ThongSoGiaTri}
+                hinh={cau.hinh}
+                monMacDinh={mon}
+              />
+            </div>
+          ) : (
+            <p className="mt-1 rounded-lg border border-dashed border-line-strong bg-white p-3 text-xs text-ink-3">
+              Chưa có hình. Nhờ AI vẽ hoặc dán mã TikZ ở dưới.
+            </p>
+          )}
+          <label className="mt-2 block text-xs font-semibold text-ink-3" htmlFor={`ma-${cau.id}`}>
+            Hoặc dán mã TikZ có sẵn
+          </label>
+          <textarea
+            id={`ma-${cau.id}`}
+            value={ma}
+            onChange={(e) => setMa(e.target.value)}
+            rows={4}
+            spellCheck={false}
+            placeholder={'\\begin{tikzpicture}\n  ...\n\\end{tikzpicture}'}
+            className="control-input mt-1 w-full px-2 py-1.5 font-mono text-xs"
+            data-testid="nap-hinh-ma"
+          />
+          <button
+            type="button"
+            className="btn-secondary mt-1.5 h-9 px-3 text-sm"
+            disabled={!ma.trim()}
+            onClick={dungMa}
+            data-testid="nap-hinh-dung-ma"
+          >
+            Dùng mã này
+          </button>
+        </div>
+      </div>
+
+      {tin && (
+        <p role="status" className="mt-2 text-xs text-ok-hover" data-testid="nap-hinh-tin">
+          {tin}
+        </p>
+      )}
+      {loi && (
+        <p role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-rose-800" data-testid="nap-hinh-loi">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {loi}
+        </p>
+      )}
+    </div>
+  );
+}
+===== HẾT FILE: src/components/NapHinhCauNhap.tsx =====
+
+===== FILE: src/components/NhapDeCoSanView.tsx =====
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileUp,
+  Loader2,
+  ScanText,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { CauHoi, HinhCauHoi, MonHoc } from '../types/exam.ts';
+import type { ExamMeta } from '../lib/examTemplate.d.ts';
+import { NHAN_DANG_CAU_HO } from '../utils/questionSchema.ts';
+import { MathText } from './MathText.tsx';
+import { NapHinhCauNhap } from './NapHinhCauNhap.tsx';
+import {
+  DUOI_TEP_CHAP_NHAN,
+  TRUONG_META,
+  apDungMeta,
+  docNguonDe,
+  datHinhChoCau,
+  ghepCauNhap,
+  guiNhapDe,
+  nhanTinCay,
+  taoBodyNhapDe,
+  type CheDoGhep,
+  type NguonDeNhap,
+  type PhanHoiNhapDe,
+} from '../utils/examImportClient.ts';
+import type { CheDoNhap } from '../utils/examImport.ts';
+
+export interface NhapDeCoSanViewProps {
+  mon: MonHoc;
+  questions: CauHoi[];
+  meta: ExamMeta;
+  customRecords: unknown;
+  /** Giới hạn lượt/phút của gói Gemini (cài ở Kiểm tra toàn đề); mặc định hàng đợi 4 lượt/phút. */
+  rateLimitPerMinute?: number;
+  /** Ghi danh sách mới và (tùy chọn) đầu đề mới vào app. */
+  onApDung: (cauMoi: CauHoi[], metaMoi?: ExamMeta) => void;
+  onMoDanhSach: () => void;
+  onMoTronDe: () => void;
+}
+
+const NHAN_XU_LY = { ma: 'Máy đọc', ai: 'AI chép', ma_giu_lai: 'Giữ bản máy' } as const;
+const MAU_CHIP = { ok: 'chip-ok', warn: 'chip-warn', bad: 'chip-bad' } as const;
+
+export function NhapDeCoSanView({
+  mon,
+  questions,
+  meta,
+  customRecords,
+  rateLimitPerMinute,
+  onApDung,
+  onMoDanhSach,
+  onMoTronDe,
+}: NhapDeCoSanViewProps) {
+  const [nguon, setNguon] = useState<NguonDeNhap | null>(null);
+  const [dangDoc, setDangDoc] = useState(false);
+  const [dangGui, setDangGui] = useState(false);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [ketQua, setKetQua] = useState<PhanHoiNhapDe | null>(null);
+  const [dsCau, setDsCau] = useState<CauHoi[]>([]);
+  const [chon, setChon] = useState<Set<number>>(new Set());
+  const [cheDoGhep, setCheDoGhep] = useState<CheDoGhep>('them');
+  const [cheDo, setCheDo] = useState<CheDoNhap>('tu_dong');
+  const [veLaiHinh, setVeLaiHinh] = useState(true);
+  const [metaChon, setMetaChon] = useState<Set<keyof ExamMeta>>(new Set());
+  const [daThem, setDaThem] = useState<string | null>(null);
+  const [keo, setKeo] = useState(false);
+  const huyRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const chonTep = useCallback(async (ds: FileList | File[] | null) => {
+    const files = ds ? Array.from(ds) : [];
+    if (files.length === 0) return;
+    setLoi(null);
+    setKetQua(null);
+    setDaThem(null);
+    setNguon(null);
+    setDangDoc(true);
+    try {
+      setNguon(await docNguonDe(files));
+    } catch (e) {
+      setLoi(e instanceof Error ? e.message : 'Không đọc được tệp.');
+    } finally {
+      setDangDoc(false);
+    }
+  }, []);
+
+  const nhap = async () => {
+    if (!nguon) return;
+    setLoi(null);
+    setDaThem(null);
+    setDangGui(true);
+    huyRef.current?.abort();
+    const ac = new AbortController();
+    huyRef.current = ac;
+    try {
+      const kq = await guiNhapDe(
+        taoBodyNhapDe(nguon, { mon, cheDo, veLaiHinh, mauTuyChinh: customRecords, rateLimitPerMinute }),
+        ac.signal,
+      );
+      setKetQua(kq);
+      setDsCau(kq.questions);
+      setChon(new Set(kq.questions.map((_, i) => i)));
+      setMetaChon(new Set(TRUONG_META.map((t) => t.khoa).filter((k) => !!kq.meta[k as keyof typeof kq.meta])));
+    } catch (e) {
+      if (ac.signal.aborted) setLoi('Đã dừng nhập đề.');
+      else setLoi(e instanceof Error ? e.message : 'Không nhập được đề. Vui lòng thử lại.');
+    } finally {
+      setDangGui(false);
+    }
+  };
+
+  const themVaoDanhSach = () => {
+    if (!ketQua) return;
+    const moi = ghepCauNhap(questions, dsCau, chon, cheDoGhep);
+    const metaMoi = metaChon.size > 0 ? apDungMeta(meta, ketQua.meta, metaChon) : undefined;
+    onApDung(moi, metaMoi);
+    setDaThem(
+      `Đã ${cheDoGhep === 'thay' ? 'thay danh sách bằng' : 'thêm'} ${chon.size} câu${metaMoi ? ' và cập nhật đầu đề' : ''}. Hãy mở Danh sách câu hỏi để xem và xuất đề.`,
+    );
+  };
+
+  const soCanXem = useMemo(
+    () => (ketQua ? ketQua.bao.filter((b, i) => b.canXem && chon.has(i)).length : 0),
+    [ketQua, chon],
+  );
+
+  const soThieuDapAn = useMemo(
+    () => (ketQua ? dsCau.filter((q, i) => chon.has(i) && q.dang !== 'tu_luan' && !q.dapAn).length : 0),
+    [ketQua, dsCau, chon],
+  );
+
+  const doiHinh = (i: number, hinh: HinhCauHoi | null) =>
+    setDsCau((d) => d.map((q, k) => (k === i ? datHinhChoCau(q, hinh) : q)));
+
+  const batTat = <T,>(s: Set<T>, v: T): Set<T> => {
+    const n = new Set(s);
+    if (n.has(v)) n.delete(v);
+    else n.add(v);
+    return n;
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="page-banner">
+        <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Nhập đề có sẵn</h1>
+        <p className="mt-1 max-w-3xl text-sm text-blue-100">
+          Tải đề Word, PDF hoặc ảnh chụp. App chép lại đúng từng câu theo form của app (công thức thành LaTeX, đáp án,
+          hình), thầy cô soát rồi thêm vào danh sách để xuất Overleaf.
+        </p>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-12">
+        <section aria-label="Chọn tệp đề" className="space-y-3 xl:col-span-4">
+          <div className="rounded-xl border border-line bg-white p-4 shadow-card">
+            <h2 className="text-sm font-bold text-ink">1. Chọn tệp đề</h2>
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setKeo(true);
+              }}
+              onDragLeave={() => setKeo(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setKeo(false);
+                void chonTep(e.dataTransfer.files);
+              }}
+              className={`mt-3 flex min-h-32 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-3 py-5 text-center text-sm transition-colors ${
+                keo ? 'border-brand bg-brand-soft' : 'border-line-strong bg-slate-50 hover:border-brand hover:bg-brand-soft'
+              }`}
+            >
+              <FileUp className="h-7 w-7 text-brand" aria-hidden />
+              <span className="font-semibold text-ink">Bấm để chọn hoặc kéo tệp vào đây</span>
+              <span className="text-xs text-ink-3">Word (.docx), PDF, ảnh PNG/JPG, hoặc nhiều ảnh các trang</span>
+              <input
+                ref={inputRef}
+                type="file"
+                multiple
+                accept={DUOI_TEP_CHAP_NHAN}
+                data-testid="nhap-de-input"
+                className="sr-only"
+                onChange={(e) => {
+                  void chonTep(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+
+            {dangDoc && (
+              <p role="status" className="mt-3 flex items-center gap-2 text-sm text-ink-2">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Đang đọc tệp…
+              </p>
+            )}
+
+            {nguon && (
+              <div className="mt-3 rounded-lg border border-line bg-white p-3 text-sm" data-testid="nhap-de-nguon">
+                <p className="font-semibold text-ink break-words">{nguon.tenFile}</p>
+                <p className="mt-0.5 text-xs text-ink-3">
+                  {nguon.text
+                    ? `Đọc được ${nguon.text.length.toLocaleString('vi-VN')} ký tự${
+                        nguon.anhHinh.filter(Boolean).length ? `, ${nguon.anhHinh.filter(Boolean).length} hình` : ''
+                      }. Đọc bằng máy, không tốn lượt Gemini.`
+                    : `${nguon.trangAnh.length} ảnh. AI sẽ đọc chữ từ ảnh.`}
+                </p>
+                {nguon.canhBao.map((c) => (
+                  <p key={c} className="mt-1.5 text-xs text-warn-ink">
+                    {c}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <fieldset className="mt-4 space-y-2" disabled={dangGui}>
+              <legend className="text-xs font-bold uppercase tracking-wide text-ink-3">Cách xử lý</legend>
+              {nguon?.text !== '' && (
+                <>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="che-do-nhap"
+                      checked={cheDo === 'tu_dong'}
+                      onChange={() => setCheDo('tu_dong')}
+                      className="mt-1"
+                    />
+                    <span>
+                      <b>Tự động</b>: máy tách câu, AI chỉ chuẩn hóa công thức và vẽ lại hình ở câu cần.
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="che-do-nhap"
+                      checked={cheDo === 'chi_ma'}
+                      onChange={() => setCheDo('chi_ma')}
+                      className="mt-1"
+                    />
+                    <span>
+                      <b>Chỉ dùng máy</b>: không gọi Gemini, công thức giữ nguyên như trong tệp.
+                    </span>
+                  </label>
+                </>
+              )}
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={veLaiHinh}
+                  onChange={(e) => setVeLaiHinh(e.target.checked)}
+                  className="mt-1"
+                />
+                <span>Nhờ AI vẽ lại hình thành TikZ (câu có hình sẽ ở trạng thái “Cần duyệt”)</span>
+              </label>
+            </fieldset>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-primary h-11 px-4 text-sm"
+                disabled={!nguon || dangGui || dangDoc}
+                onClick={() => void nhap()}
+                data-testid="nhap-de-bat-dau"
+              >
+                {dangGui ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ScanText className="h-4 w-4" aria-hidden />}
+                {dangGui ? 'Đang nhập đề…' : 'Nhập đề'}
+              </button>
+              {dangGui && (
+                <button type="button" className="btn-secondary h-11 px-3 text-sm" onClick={() => huyRef.current?.abort()}>
+                  <X className="h-4 w-4" aria-hidden /> Dừng
+                </button>
+              )}
+            </div>
+            {dangGui && (
+              <p role="status" className="mt-2 text-xs text-ink-3">
+                Có thể mất vài chục giây. Nếu Gemini đang bận, app tự chờ và thử lại.
+              </p>
+            )}
+          </div>
+
+          {loi && (
+            <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" aria-hidden />
+              <span>{loi}</span>
+            </div>
+          )}
+        </section>
+
+        <section aria-label="Kết quả nhập đề" className="space-y-3 xl:col-span-8">
+          {!ketQua && !dangGui && (
+            <div className="rounded-xl border border-dashed border-line-strong bg-white p-8 text-center text-sm text-ink-3">
+              <Sparkles className="mx-auto mb-2 h-6 w-6 text-brand" aria-hidden />
+              Kết quả sẽ hiện ở đây: từng câu đã chép, mức tin cậy, đáp án và hình. Thầy cô soát rồi bấm “Thêm vào danh sách”.
+            </div>
+          )}
+
+          {ketQua && (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Tóm tắt">
+                {[
+                  ['Số câu nhận được', ketQua.thongKe.tong, 'bg-blue-100 text-blue-900'],
+                  ['Máy đọc, không tốn AI', ketQua.thongKe.bangMa, 'bg-teal-100 text-teal-900'],
+                  ['AI chép / chuẩn hóa', ketQua.thongKe.bangAI, 'bg-indigo-100 text-indigo-900'],
+                  ['Cần soát kỹ', ketQua.thongKe.canXem, 'bg-orange-100 text-orange-900'],
+                ].map(([nhan, so, mau]) => (
+                  <div key={String(nhan)} className={`stat-tile ${mau}`}>
+                    <span className="text-xl font-bold leading-none">{so}</span>
+                    <span className="leading-tight">{nhan}</span>
+                  </div>
+                ))}
+              </div>
+
+              {ketQua.canhBao.length > 0 && (
+                <ul className="space-y-1 rounded-xl border border-amber-200 bg-warn-soft px-4 py-3 text-sm text-warn-ink">
+                  {ketQua.canhBao.map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              )}
+
+              {soThieuDapAn > 0 && (
+                <p className="rounded-xl border border-amber-200 bg-warn-soft px-4 py-3 text-sm text-warn-ink" data-testid="nhap-de-thieu-dap-an">
+                  {soThieuDapAn} câu chưa có đáp án trong đề gốc. Sau khi thêm vào danh sách, cổng kiểm tra sẽ khóa xuất đề cho đến khi
+                  thầy cô điền đáp án (nút “Sửa câu hỏi”) hoặc bấm “Kiểm tra toàn đề” để AI giải và đề xuất đáp án.
+                </p>
+              )}
+
+              {Object.keys(ketQua.meta).length > 0 && (
+                <div className="rounded-xl border border-line bg-white p-4 shadow-card">
+                  <h2 className="text-sm font-bold text-ink">Đầu đề đọc được</h2>
+                  <p className="mt-0.5 text-xs text-ink-3">Tích trường nào muốn đưa vào mẫu xuất đề (ghi đè đầu đề hiện tại).</p>
+                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    {TRUONG_META.filter((t) => ketQua.meta[t.khoa as keyof typeof ketQua.meta]).map((t) => (
+                      <label key={t.khoa} className="flex items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={metaChon.has(t.khoa)}
+                          onChange={() => setMetaChon((s) => batTat(s, t.khoa))}
+                          className="mt-1"
+                        />
+                        <span className="min-w-0">
+                          <span className="text-xs font-semibold text-ink-3">{t.nhan}</span>
+                          <br />
+                          <span className="break-words">{ketQua.meta[t.khoa as keyof typeof ketQua.meta]}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white px-4 py-3 shadow-card">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={chon.size === ketQua.questions.length}
+                    onChange={(e) => setChon(e.target.checked ? new Set(ketQua.questions.map((_, i) => i)) : new Set())}
+                  />
+                  Chọn tất cả ({chon.size}/{ketQua.questions.length})
+                </label>
+                {soCanXem > 0 && <span className="chip chip-warn">{soCanXem} câu cần soát kỹ</span>}
+                <span className="grow" />
+                {questions.length > 0 && (
+                  <select
+                    value={cheDoGhep}
+                    onChange={(e) => setCheDoGhep(e.target.value as CheDoGhep)}
+                    aria-label="Cách ghép vào danh sách"
+                    className="control-input h-10 px-2 text-sm"
+                  >
+                    <option value="them">Thêm vào cuối ({questions.length} câu hiện có)</option>
+                    <option value="thay">Thay cả danh sách hiện có</option>
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary h-10 px-4 text-sm"
+                  disabled={chon.size === 0}
+                  onClick={themVaoDanhSach}
+                  data-testid="nhap-de-them"
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden /> Thêm vào danh sách
+                </button>
+              </div>
+
+              {daThem && (
+                <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-ok-soft px-4 py-3 text-sm text-ok-hover">
+                  <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden />
+                  <span className="min-w-0 flex-1">{daThem}</span>
+                  <button type="button" className="btn-tint-emerald h-9 px-3 text-sm" onClick={onMoDanhSach}>
+                    Xem danh sách
+                  </button>
+                  <button type="button" className="btn-secondary h-9 px-3 text-sm" onClick={onMoTronDe}>
+                    Trộn đề
+                  </button>
+                </div>
+              )}
+
+              <ol className="space-y-3" aria-label="Các câu đã nhập">
+                {dsCau.map((q, i) => {
+                  const b = ketQua.bao[i];
+                  const tc = nhanTinCay(b.doTinCay, b.trungThanh);
+                  return (
+                    <li
+                      key={q.id}
+                      className={`rounded-xl border bg-white p-4 shadow-card ${b.canXem ? 'border-amber-300' : 'border-line'} ${chon.has(i) ? '' : 'opacity-60'}`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-2 text-sm font-bold text-ink">
+                          <input type="checkbox" checked={chon.has(i)} onChange={() => setChon((s) => batTat(s, i))} />
+                          Câu {b.so || i + 1}
+                        </label>
+                        <span className="chip chip-info">{NHAN_DANG_CAU_HO[q.dang]}</span>
+                        <span className={`chip ${MAU_CHIP[tc.mau]}`}>{tc.nhan}</span>
+                        <span className="chip chip-neutral">{NHAN_XU_LY[b.xuLy]}</span>
+                        {q.hinh && <span className="chip chip-warn">Có hình, cần duyệt</span>}
+                      </div>
+                      <div className="mt-2 text-sm text-ink">
+                        <MathText text={q.noiDung} />
+                      </div>
+                      {q.phuongAn.length > 0 && (
+                        <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+                          {q.phuongAn.map((p, k) => (
+                            <li key={k} className="flex gap-1.5">
+                              {q.dang === 'nhieu_lua_chon' && (
+                                <span className={`font-semibold ${q.dapAn === 'ABCD'[k] ? 'text-ok-hover' : 'text-ink-3'}`}>
+                                  {'ABCD'[k]}.
+                                </span>
+                              )}
+                              <MathText text={p} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="mt-2 text-xs text-ink-2">
+                        <b>Đáp án:</b> {q.dapAn || <span className="text-warn-ink">chưa có trong đề</span>}
+                      </p>
+                      <NapHinhCauNhap
+                        mon={mon}
+                        rateLimitPerMinute={rateLimitPerMinute}
+                        cau={q}
+                        anhGoc={b.hinhGoc
+                          .map((h) => ({ stt: h, xem: nguon?.xemTruocHinh[h - 1] ?? '', anh: nguon?.anhHinh[h - 1] ?? null }))
+                          .filter((a) => !!a.xem)}
+                        onDoiHinh={(h) => doiHinh(i, h)}
+                        moSan={b.hinhGoc.length > 0 || !!b.coHinh || !!q.hinh}
+                      />
+                      {b.ghiChu.length > 0 && (
+                        <ul className="mt-2 space-y-0.5 text-xs text-warn-ink">
+                          {b.ghiChu.map((g, k) => (
+                            <li key={k}>• {g}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+===== HẾT FILE: src/components/NhapDeCoSanView.tsx =====
+
+PHẦN 3. Gắn vào src/App.tsx (chỉ 6 chỗ sửa nhỏ, không đổi gì khác; nếu đã làm từ lần trước thì chỉ thêm dòng rateLimitPerMinute vào <NhapDeCoSanView ... />):
+1. Thêm vào import của lucide-react: FileUp.
+2. Thêm import: import { NhapDeCoSanView } from './components/NhapDeCoSanView.tsx';
+3. Đổi kiểu: type TabKey = 'soan_de' | 'tai_lieu' | 'nhap_de' | 'tron_de' | 'kho_mau_hinh';
+4. Trong TEN_TRANG thêm dòng sau dòng tai_lieu:   nhap_de: ['Soạn đề', 'Nhập đề có sẵn'],
+5. Trong nhóm "Soạn đề" của nhomSidebar, thêm mục NGAY TRƯỚC mục có id 'mau_vl':
+   { id: 'nhap_de', nhan: 'Nhập đề có sẵn', Icon: FileUp, dangChon: activeTab === 'nhap_de', testId: 'nav-nhap-de-tab', onChon: () => setActiveTab('nhap_de') },
+6. Trong phần hiển thị theo activeTab, thêm nhánh NGAY TRƯỚC nhánh  activeTab === 'tai_lieu' ? (...):
+        ) : activeTab === 'nhap_de' ? (
+          <NhapDeCoSanView
+            mon={config.mon}
+            questions={questions}
+            meta={examStylePrefs.meta ?? {}}
+            customRecords={customRecords}
+            rateLimitPerMinute={verificationSettings.rateLimitPerMinute}
+            onApDung={(cauMoi, metaMoi) => {
+              setQuestions(cauMoi);
+              if (metaMoi) setExamStylePrefs((prev) => ({ ...prev, meta: metaMoi }));
+            }}
+            onMoDanhSach={() => setActiveTab('soan_de')}
+            onMoTronDe={() => setActiveTab('tron_de')}
+          />
+        ) : activeTab === 'tai_lieu' ? (
+
+----------------------------------------------------------------------------------------------------
+KIỂM TRA KẾT THÚC
+----------------------------------------------------------------------------------------------------
+Chạy: npx tsc --noEmit (phải sạch), npm run build (thành công), và chạy thử:
+1. Mở app, menu trái nhóm "Soạn đề" có mục "Nhập đề có sẵn".
+2. Tải một đề Word (.docx) có "Câu 1.", "A.", "B."...: bấm "Nhập đề" → hiện từng câu, mức tin cậy, đáp án, khối "Đầu đề đọc được". Bỏ tích một câu, bấm "Thêm vào danh sách" → mở "Soạn câu hỏi" thấy các câu đã thêm; xuất .tex có đầu đề của trường.
+3. Tải một tệp .doc cũ → hiện thông báo yêu cầu lưu thành .docx hoặc PDF.
+4. Tải đề Word có hình: ở mỗi câu có hình, khung "Nạp hình cho câu này" hiện NGAY CẠNH hình gốc. Thử: bấm "AI đọc hình và vẽ" (hoặc "AI vẽ lại theo gợi ý" sau khi ghi gợi ý), dán mã TikZ, "Gỡ hình", và "Chọn ảnh hình khác" cho câu chưa có ảnh.
+Báo lại "7D xong" kèm kết quả các bước trên. (Bộ kiểm thử trong gói zip: examImportClient.test.ts 11 test, figureRedraw.test.ts 9 test; toàn dự án 307 test đạt.)

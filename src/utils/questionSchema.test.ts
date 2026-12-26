@@ -161,3 +161,48 @@ test('chuanHoaDanhSachCauHoi hỗ trợ CUSTOM_TIKZ gắn nhãn Cần duyệt v�
   assert.equal(normalized[1].hinh?.thongSo.tyLe, 1.2);
 });
 
+test('chuanHoaDanhSachCauHoi chuẩn hóa saiLam dạng object/mảng, cắt 80 ký tự và bỏ qua câu cũ', () => {
+  const longDesc = 'Lỗi tính toán rất dài '.repeat(6).trim();
+  const normalized = chuanHoaDanhSachCauHoi([
+    {
+      dang: 'nhieu_lua_chon',
+      mucDo: 'Thông hiểu',
+      noiDung: 'Câu hỏi có saiLam dạng object.',
+      phuongAn: ['A', 'B', 'C', 'D'],
+      dapAn: 'A',
+      loiGiai: 'Giải.',
+      saiLam: { '1': 'Quên đổi đơn vị', '2': longDesc, '9': 'Khóa ngoài phạm vi' },
+      hinh: { maMau: 'NONE', thongSoJson: '{}' },
+    },
+    {
+      dang: 'nhieu_lua_chon',
+      mucDo: 'Thông hiểu',
+      noiDung: 'Câu hỏi có saiLam dạng mảng.',
+      phuongAn: ['A', 'B', 'C', 'D'],
+      dapAn: 'B',
+      loiGiai: 'Giải.',
+      saiLam: [
+        { chiSo: 0, moTa: 'Nhầm dấu' },
+        { chiSo: 3, moTa: 'Thiếu hệ số 1/2' },
+      ],
+      hinh: { maMau: 'NONE', thongSoJson: '{}' },
+    },
+    {
+      dang: 'tra_loi_ngan',
+      mucDo: 'Nhận biết',
+      noiDung: 'Câu cũ không có saiLam.',
+      phuongAn: [],
+      dapAn: '4',
+      loiGiai: 'Giải.',
+      hinh: { maMau: 'NONE', thongSoJson: '{}' },
+    },
+  ]);
+
+  assert.equal(normalized[0].saiLam?.['1'], 'Quên đổi đơn vị');
+  assert.equal(normalized[0].saiLam?.['2']?.length, 80);
+  assert.equal(normalized[0].saiLam?.['9'], undefined);
+  assert.deepEqual(normalized[1].saiLam, { '0': 'Nhầm dấu', '3': 'Thiếu hệ số 1/2' });
+  assert.equal(normalized[2].saiLam, undefined);
+});
+
+

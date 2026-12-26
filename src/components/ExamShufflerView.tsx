@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileCheck2,
   FileCode2,
   FileSpreadsheet,
   Pin,
@@ -66,6 +67,8 @@ import {
   saveExamStylePrefs,
   type ExamExportStylePrefs,
 } from '../utils/examTemplateAdapter.ts';
+import { ExamDossierModal } from './ExamDossierModal.tsx';
+import { PrintPreflightPopover } from './PrintPreflightPopover.tsx';
 
 interface ExamShufflerViewProps {
   questions: CauHoi[];
@@ -91,6 +94,7 @@ interface ExamShufflerViewProps {
   onConfirmYellowExport?: (action: () => void) => void;
   onGoToCompose: () => void;
   onLoadSample: () => void;
+  onVariantsChange?: (variants: MaDeDaTron[]) => void;
 }
 
 const SHORT_PART_LABELS: Record<DangCauHoi, string> = {
@@ -138,7 +142,9 @@ export function ExamShufflerView({
   onConfirmYellowExport,
   onGoToCompose,
   onLoadSample,
+  onVariantsChange,
 }: ExamShufflerViewProps) {
+  const [dossierOpen, setDossierOpen] = useState(false);
   const [localStylePrefs, setLocalStylePrefs] =
     useState<ExamExportStylePrefs>(loadExamStylePrefs);
   const effectiveStylePrefs = examStylePrefs ?? localStylePrefs;
@@ -175,6 +181,10 @@ export function ExamShufflerView({
   const [includeLessonLabels, setIncludeLessonLabels] = useState(false);
   const [isDirtySinceShuffle, setIsDirtySinceShuffle] = useState(false);
   const prevQuestionCountRef = useRef<number>(questions.length);
+
+  useEffect(() => {
+    onVariantsChange?.(variants);
+  }, [onVariantsChange, variants]);
 
   // Sync valid pinned IDs and auto-fit structure when transitioning from empty bank
   useEffect(() => {
@@ -243,6 +253,22 @@ export function ExamShufflerView({
     () => variants.find((v) => v.maDe === selectedCode) || variants[0] || null,
     [selectedCode, variants],
   );
+
+  const parameterizedCount = useMemo(
+    () => questions.filter((q) => Boolean(q.paramTemplate)).length,
+    [questions],
+  );
+
+  const unparameterizedVariantCount = useMemo(() => {
+    if (!config.dungBienTheSoLieu || variants.length === 0) return 0;
+    const seen = new Set<string>();
+    for (const v of variants) {
+      for (const q of v.tatCaCauHoi) {
+        if (q.chuaThamSoHoa) seen.add(q.cauHoiGocId);
+      }
+    }
+    return seen.size;
+  }, [config.dungBienTheSoLieu, variants]);
 
   const activeVariantMcDistribution = useMemo(() => {
     if (!activeVariant) return null;
@@ -382,39 +408,34 @@ export function ExamShufflerView({
 
   if (questions.length === 0) {
     return (
-      <div className="surface-card p-6 sm:p-10 text-center space-y-6 max-w-3xl mx-auto">
-        <div className="max-w-lg mx-auto">
-          <ResilientIllustration
-            src="/src/assets/images/exam_matrix_blueprint_1797323866210.jpg"
-            alt="Minh họa bộ đề thi trắc nghiệm và bảng ma trận đáp án"
-            fallbackTitle="Trộn mã đề thuật toán & xuất bảng đáp án"
-          />
-        </div>
-        <div className="max-w-md mx-auto space-y-2">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+      <div className="surface-card p-6 sm:p-8 max-w-2xl mx-auto space-y-5">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             <Shuffle className="w-5 h-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <h1 className="text-base sm:text-xl font-bold tracking-tight text-ink">
+              Chưa có câu hỏi để trộn mã đề
+            </h1>
+            <p className="text-sm text-ink-2">
+              3 bước trộn đề: <strong>1.</strong> Soạn hoặc nạp bộ câu hỏi → <strong>2.</strong> Chọn cấu trúc &amp; số mã đề → <strong>3.</strong> Xuất tệp LaTeX và bảng đáp án.
+            </p>
           </div>
-          <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
-            Chưa có câu hỏi để trộn mã đề
-          </h1>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Hãy tạo bộ câu hỏi ở mục <strong className="text-slate-800">Soạn câu hỏi</strong> hoặc nạp bộ đề mẫu để thử trộn mã đề và xuất bảng đáp án.
-          </p>
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={onGoToCompose}
-            className="btn-primary px-5 py-2.5 text-sm cursor-pointer"
+            className="btn-primary h-10 px-4 text-sm cursor-pointer"
           >
             Quay lại Soạn câu hỏi
           </button>
           <button
             type="button"
             onClick={onLoadSample}
-            className="btn-secondary px-5 py-2.5 text-sm cursor-pointer"
+            className="btn-secondary h-10 px-4 text-sm cursor-pointer"
           >
-            <BookOpen className="w-4 h-4 text-blue-600" aria-hidden="true" />
+            <BookOpen className="w-4 h-4 text-brand" aria-hidden="true" />
             Nạp đề mẫu (4 câu)
           </button>
         </div>
@@ -705,14 +726,27 @@ export function ExamShufflerView({
                   { key: 'tronYDungSai' as const, label: 'Trộn ý a - d (câu Đúng / Sai)' },
                   { key: 'giuTheoMucDo' as const, label: 'Giữ thứ tự theo mức độ (Nhận biết → VDC)' },
                   { key: 'giuNhomChungHinh' as const, label: 'Giữ nhóm câu hỏi chung hình nằm liền kề' },
+                  {
+                    key: 'dungBienTheSoLieu' as const,
+                    label: 'Mỗi mã đề dùng số liệu riêng',
+                  },
                 ].map((opt) => (
                   <label
                     key={opt.key}
-                    className="flex items-center gap-2.5 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-800 cursor-pointer hover:bg-slate-50 transition-colors"
+                    className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-xs text-slate-800 cursor-pointer hover:bg-slate-50 transition-colors ${
+                      opt.key === 'dungBienTheSoLieu' && config.dungBienTheSoLieu
+                        ? 'border-emerald-300 bg-emerald-50/50'
+                        : 'border-slate-200'
+                    }`}
                   >
                     <input
                       type="checkbox"
-                      checked={config[opt.key]}
+                      data-testid={
+                        opt.key === 'dungBienTheSoLieu'
+                          ? 'toggle-param-variants'
+                          : undefined
+                      }
+                      checked={Boolean(config[opt.key])}
                       onChange={(e) =>
                         updateConfig((prev) => ({
                           ...prev,
@@ -721,10 +755,28 @@ export function ExamShufflerView({
                       }
                       className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-600"
                     />
-                    <span>{opt.label}</span>
+                    <span className="flex-1">{opt.label}</span>
+                    {opt.key === 'dungBienTheSoLieu' && (
+                      <span className="text-[11px] font-medium text-slate-500 tabular-nums shrink-0">
+                        {parameterizedCount}/{questions.length} câu
+                      </span>
+                    )}
                   </label>
                 ))}
               </div>
+              {config.dungBienTheSoLieu && parameterizedCount === 0 && (
+                <p className="text-[11px] text-amber-700">
+                  Hiện chưa có câu hỏi nào có mẫu tham số hóa. Khi tạo đề định lượng mới bằng AI hoặc gắn mẫu, các mã đề sẽ tự sinh số liệu riêng.
+                </p>
+              )}
+              {unparameterizedVariantCount > 0 && (
+                <p
+                  data-testid="unparameterized-variant-warning"
+                  className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5"
+                >
+                  Có {unparameterizedVariantCount} câu &ldquo;Chưa tham số hóa&rdquo; (không sinh được bộ số liệu hợp lệ) — đã giữ nguyên số liệu gốc.
+                </p>
+              )}
             </div>
           </div>
 
@@ -925,6 +977,20 @@ export function ExamShufflerView({
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <PrintPreflightPopover
+                    cauHoi={questions}
+                    extraTemplates={extraTemplates}
+                  />
+                  <button
+                    type="button"
+                    data-testid="shuffle-open-dossier-btn"
+                    disabled={questions.length === 0 || isRunningQualityGate}
+                    onClick={() => setDossierOpen(true)}
+                    className="btn-secondary px-3.5 py-2 text-xs cursor-pointer"
+                  >
+                    <FileCheck2 className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
+                    Xuất hồ sơ đề (CV 7991)
+                  </button>
                   <button
                     type="button"
                     data-testid="shuffle-export-tex-btn"
@@ -1021,6 +1087,14 @@ export function ExamShufflerView({
                     <ExternalLink className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                     Overleaf ({variants.length} mã)
                   </button>
+                  <ExamDossierModal
+                    open={dossierOpen}
+                    onClose={() => setDossierOpen(false)}
+                    cauHoi={questions}
+                    mon={monHienTai}
+                    lop="THPT"
+                    phanCauTruc={config.phan}
+                  />
                   <button
                     type="button"
                     data-testid="shuffle-export-zip-btn"
@@ -1311,6 +1385,28 @@ export function ExamShufflerView({
                                   <>
                                     <span aria-hidden="true">·</span>
                                     <span className="text-amber-700 font-medium">Chung hình</span>
+                                  </>
+                                )}
+                                {q.daThamSoHoa && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      data-testid="variant-param-badge"
+                                      className="inline-flex items-center rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800"
+                                    >
+                                      Số liệu riêng
+                                    </span>
+                                  </>
+                                )}
+                                {!q.daThamSoHoa && q.chuaThamSoHoa && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      data-testid="variant-unparam-badge"
+                                      className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                    >
+                                      Chưa tham số hóa
+                                    </span>
                                   </>
                                 )}
                               </div>

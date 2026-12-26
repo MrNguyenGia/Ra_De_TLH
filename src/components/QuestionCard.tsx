@@ -13,6 +13,8 @@ import {
   Save,
   ShieldCheck,
   SlidersHorizontal,
+  Bookmark,
+  BookmarkCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -60,6 +62,15 @@ import {
 } from '../utils/tikzHelpers.ts';
 import { DiagramPreview, type SaveToBankPayload } from './DiagramPreview.tsx';
 import { MathText } from './MathText.tsx';
+import { DoiCauHoiPanel } from './DoiCauHoiPanel.tsx';
+import type { NhomChuDe, YeuCauDoiCau } from '../utils/swapQuestion.ts';
+import { duyetDapAnAI, trangThaiDapAnAI } from '../utils/answerSuggest.ts';
+import { instantiate } from '../utils/paramVariants.ts';
+import { SAI_LAM_MAX_LEN } from '../utils/misconceptions.ts';
+import {
+  NHAN_LOAI_RED_TEAM,
+  type PhatHienRedTeam,
+} from '../utils/redTeam.ts';
 
 interface QuestionCardProps {
   cauHoi: CauHoi;
@@ -70,6 +81,15 @@ interface QuestionCardProps {
   onSave: (updated: CauHoi) => void;
   onDelete: (id: string) => void;
   onSaveTemplateToBank?: (payload: SaveToBankPayload) => MauHinh;
+  /** Bật nút "Đổi câu hỏi": danh sách bài/chủ đề để chọn và hàm soạn câu mới. */
+  doiCau?: {
+    nhomChuDe: NhomChuDe[];
+    sinhCauMoi: (yc: YeuCauDoiCau, signal: AbortSignal) => Promise<CauHoi>;
+  };
+  onSaveStyleSample?: (cauHoi: CauHoi) => void;
+  isStyleSample?: boolean;
+  redTeamFindings?: PhatHienRedTeam[];
+  onDismissRedTeam?: (cauId: string, idx: number) => void;
 }
 
 type EditableFieldKey =
@@ -111,9 +131,16 @@ export function QuestionCard({
   onSave,
   onDelete,
   onSaveTemplateToBank,
+  doiCau,
+  onSaveStyleSample,
+  isStyleSample = false,
+  redTeamFindings = [],
+  onDismissRedTeam,
 }: QuestionCardProps) {
   const [isEditing, setIsEditing] = useState(false);
+  const [showDoiCau, setShowDoiCau] = useState(false);
   const [showSolution, setShowSolution] = useState(false);
+  const [showMisconceptions, setShowMisconceptions] = useState(false);
 
   // Auto-fix & natural-language diagram edit state
   const [autoFixCount, setAutoFixCount] = useState(0);
@@ -131,6 +158,7 @@ export function QuestionCard({
   const [showQuickTemplatePicker, setShowQuickTemplatePicker] = useState(false);
   const [filterTemplatesByLesson, setFilterTemplatesByLesson] = useState(true);
   const [showFigureCheckDetail, setShowFigureCheckDetail] = useState(false);
+  const [showParamVariants, setShowParamVariants] = useState(false);
   const [showInlineParams, setShowInlineParams] = useState(true);
   const [inlineParams, setInlineParams] = useState<ThongSoGiaTri>(
     () => cauHoi.hinh?.thongSo ?? {},
@@ -157,9 +185,19 @@ export function QuestionCard({
     setVerifyError(null);
     setShowVerifiedDetail(false);
     setShowQuickTemplatePicker(false);
+    setShowParamVariants(false);
     setInlineParamError(null);
     setInlineJsonBuffers({});
   }, [cauHoi.id]);
+
+  const sampleParamVariants = useMemo(() => {
+    if (!showParamVariants || !cauHoi.paramTemplate) return [];
+    const seeds = ['xem-1', 'xem-2', 'xem-3', 'xem-4', 'xem-5'];
+    return seeds.map((seed) => ({
+      seed,
+      instance: instantiate(cauHoi.paramTemplate!, seed),
+    }));
+  }, [showParamVariants, cauHoi.paramTemplate]);
 
   useEffect(() => {
     setInlineParams(cauHoi.hinh?.thongSo ?? {});
@@ -1679,6 +1717,32 @@ export function QuestionCard({
               )}
             </>
           )}
+          {cauHoi.paramTemplate && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span
+                data-testid="param-template-badge"
+                className="inline-flex items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-900"
+              >
+                Đáp án tính bằng code ✔
+              </span>
+            </>
+          )}
+          {!cauHoi.paramTemplate && cauHoi.chuaThamSoHoa && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span
+                data-testid="param-failed-badge"
+                title={
+                  cauHoi.paramTemplateErrors?.join('\n') ||
+                  'Mẫu tham số hóa chưa hợp lệ'
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900"
+              >
+                Chưa tham số hóa
+              </span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
           <span
             data-testid={`quality-badge-${liveQuality.trangThai}`}
@@ -1732,6 +1796,41 @@ export function QuestionCard({
               </>
             )}
           </button>
+          {onSaveStyleSample && (
+            <button
+              type="button"
+              data-testid={`save-style-sample-${cauHoi.id}`}
+              onClick={() => onSaveStyleSample(cauHoi)}
+              disabled={isStyleSample}
+              aria-label={`Dùng Câu ${index + 1} làm mẫu phong cách`}
+              className="btn-secondary px-2.5 py-1.5 text-xs cursor-pointer"
+            >
+              {isStyleSample ? (
+                <>
+                  <BookmarkCheck className="w-3.5 h-3.5 text-ok-hover" aria-hidden="true" />
+                  Đã lưu mẫu
+                </>
+              ) : (
+                <>
+                  <Bookmark className="w-3.5 h-3.5 text-ink-2" aria-hidden="true" />
+                  Dùng làm mẫu phong cách
+                </>
+              )}
+            </button>
+          )}
+          {doiCau && (
+            <button
+              type="button"
+              onClick={() => setShowDoiCau((v) => !v)}
+              aria-label={`Đổi Câu ${index + 1}`}
+              aria-expanded={showDoiCau}
+              data-testid="doi-cau-mo"
+              className="btn-tint-blue px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Đổi câu hỏi
+            </button>
+          )}
           <button
             type="button"
             onClick={startEditing}
@@ -1753,6 +1852,191 @@ export function QuestionCard({
         </div>
       </div>
 
+      {redTeamFindings.length > 0 && (
+        <div
+          data-testid={`red-team-chips-${cauHoi.id}`}
+          className="mt-3 flex flex-wrap items-center gap-2"
+        >
+          {redTeamFindings.map((f, fIdx) => (
+            <span
+              key={`${f.loai}-${fIdx}`}
+              title={f.moTa}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-warn-soft px-2.5 py-1 text-[11px] font-medium text-warn-ink"
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <strong className="font-semibold">{NHAN_LOAI_RED_TEAM[f.loai]}:</strong>
+              <span className="max-w-[260px] truncate">{f.moTa}</span>
+              {onDismissRedTeam && (
+                <button
+                  type="button"
+                  onClick={() => onDismissRedTeam(cauHoi.id, fIdx)}
+                  aria-label="Bỏ qua cảnh báo đọc soát"
+                  className="ml-0.5 rounded px-1 hover:bg-amber-200/70 cursor-pointer"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {cauHoi.paramTemplate && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-teal-50/50 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="open-param-variants-btn"
+              aria-expanded={showParamVariants}
+              onClick={() => setShowParamVariants((v) => !v)}
+              className="btn-secondary px-2.5 py-1 text-xs cursor-pointer border-teal-300 text-teal-900 hover:bg-teal-100/70"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+              Biến thể số liệu
+            </button>
+            <button
+              type="button"
+              data-testid="disable-param-template-btn"
+              onClick={() => {
+                setShowParamVariants(false);
+                onSave({
+                  ...cauHoi,
+                  paramTemplate: undefined,
+                  chuaThamSoHoa: false,
+                  paramTemplateErrors: undefined,
+                });
+              }}
+              className="btn-danger-ghost px-2.5 py-1 text-xs cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              Tắt tham số hóa
+            </button>
+          </div>
+          <span className="text-[11px] text-teal-800">
+            Công thức: <code className="font-mono font-semibold">{cauHoi.paramTemplate.answerExpr}</code>
+            {cauHoi.paramTemplate.unit ? ` (${cauHoi.paramTemplate.unit})` : ''}
+          </span>
+        </div>
+      )}
+
+      {showParamVariants && cauHoi.paramTemplate && (
+        <div
+          data-testid="param-variants-panel"
+          className="mt-2 rounded-xl border border-teal-200 bg-white p-3.5 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-bold text-slate-900">
+              5 biến thể số liệu mẫu (tính đáp án bằng code)
+            </h4>
+            <button
+              type="button"
+              onClick={() => setShowParamVariants(false)}
+              className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+          <div className="space-y-2">
+            {sampleParamVariants.map(({ seed, instance }, sampleIdx) => (
+              <div
+                key={seed}
+                data-testid={`param-sample-${seed}`}
+                className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-teal-900 tabular-nums">
+                    Mẫu {sampleIdx + 1} · <span className="font-mono text-[11px]">{seed}</span>
+                  </span>
+                  {instance ? (
+                    <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">
+                      Đáp án: {instance.dapAn}
+                      {cauHoi.paramTemplate?.dang === 'nhieu_lua_chon' && (
+                        <span className="font-normal text-emerald-700">
+                          ({instance.answerText}
+                          {cauHoi.paramTemplate.unit ? ` ${cauHoi.paramTemplate.unit}` : ''})
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-amber-800">
+                      Không sinh được biến thể hợp lệ
+                    </span>
+                  )}
+                </div>
+                {instance && (
+                  <>
+                    <div className="text-slate-800 leading-relaxed">
+                      <MathText text={instance.stem} />
+                    </div>
+                    {instance.options && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
+                        {instance.options.map((opt, oIdx) => {
+                          const letter = ['A', 'B', 'C', 'D'][oIdx] ?? String(oIdx + 1);
+                          const isCorrect = instance.correctIndex === oIdx;
+                          return (
+                            <div
+                              key={letter}
+                              className={`rounded border px-2 py-1 text-[11px] ${
+                                isCorrect
+                                  ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <span className="font-semibold mr-1">{letter}.</span>
+                              <MathText text={opt} />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {Object.keys(instance.figureParams).length > 0 && (
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        Tham số hình: {Object.entries(instance.figureParams).map(([k, v]) => `${k}=${String(v)}`).join(', ')}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {trangThaiDapAnAI(cauHoi) === 'cho_duyet' && cauHoi.dapAnAI && (
+        <div
+          data-testid="dap-an-ai-cho-duyet"
+          className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+        >
+          <span className="min-w-0 flex-1">
+            <b>Đáp án do AI đề xuất, chưa duyệt.</b>{' '}
+            {cauHoi.dapAnAI.khop === true
+              ? 'Hai lượt AI giải độc lập cho kết quả khớp nhau.'
+              : cauHoi.dapAnAI.soLuotGiai === 1
+                ? 'AI mới giải một lượt.'
+                : 'Chưa đối chiếu tự động được giữa hai lượt giải.'}{' '}
+            Thầy cô kiểm tra rồi bấm Duyệt (hoặc Sửa câu hỏi để đổi).
+          </span>
+          <button
+            type="button"
+            onClick={() => onSave(duyetDapAnAI(cauHoi))}
+            data-testid="dap-an-ai-duyet"
+            className="btn-tint-emerald px-3 py-1.5 text-xs cursor-pointer"
+          >
+            Duyệt đáp án
+          </button>
+        </div>
+      )}
+
+      {doiCau && showDoiCau && (
+        <DoiCauHoiPanel
+          cauHoi={cauHoi}
+          chiSo={index}
+          nhomChuDe={doiCau.nhomChuDe}
+          sinhCauMoi={doiCau.sinhCauMoi}
+          onApDung={(q) => onSave(q)}
+          onDong={() => setShowDoiCau(false)}
+        />
+      )}
       {liveQuality.loi.length > 0 && (
         <div
           role="alert"
@@ -2502,32 +2786,132 @@ export function QuestionCard({
         </div>
       )}
 
-      {/* Solution disclosure */}
-      <div className="mt-4 pt-3.5 border-t border-slate-100">
-        <button
-          type="button"
-          onClick={() => setShowSolution((v) => !v)}
-          aria-expanded={showSolution}
-          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 hover:text-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {showSolution ? (
-            <>
-              <ChevronUp className="w-4 h-4" aria-hidden="true" />
-              Ẩn lời giải chi tiết
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-4 h-4" aria-hidden="true" />
-              Xem lời giải chi tiết
-            </>
-          )}
-        </button>
+      {/* Solution & misconception disclosures */}
+      <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSolution((v) => !v)}
+            aria-expanded={showSolution}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 hover:text-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {showSolution ? (
+              <>
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                Ẩn lời giải chi tiết
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                Xem lời giải chi tiết
+              </>
+            )}
+          </button>
+
+          {(cauHoi.dang === 'nhieu_lua_chon' || cauHoi.dang === 'dung_sai') &&
+            cauHoi.phuongAn.length > 0 && (
+              <button
+                type="button"
+                data-testid={`misconception-toggle-${cauHoi.id}`}
+                onClick={() => setShowMisconceptions((v) => !v)}
+                aria-expanded={showMisconceptions}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-ink-2 hover:bg-slate-100 hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {showMisconceptions ? (
+                  <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                )}
+                Vì sao học sinh chọn nhầm
+                {cauHoi.saiLam && Object.keys(cauHoi.saiLam).length > 0 && (
+                  <span className="chip chip-neutral tabular-nums">
+                    {Object.keys(cauHoi.saiLam).length}
+                  </span>
+                )}
+              </button>
+            )}
+        </div>
 
         {showSolution && (
-          <div className="mt-2.5 rounded-xl bg-slate-50/90 px-4 py-3 text-sm leading-relaxed text-slate-800 border border-slate-200/80">
+          <div className="rounded-xl bg-slate-50/90 px-4 py-3 text-sm leading-relaxed text-slate-800 border border-slate-200/80">
             <MathText text={cauHoi.loiGiai || 'Chưa có lời giải chi tiết.'} />
           </div>
         )}
+
+        {showMisconceptions &&
+          (cauHoi.dang === 'nhieu_lua_chon' || cauHoi.dang === 'dung_sai') && (
+            <div
+              data-testid={`misconception-editor-${cauHoi.id}`}
+              className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2"
+            >
+              <p className="text-[11px] text-ink-2">
+                Gắn nhãn lỗi sai điển hình (tối đa {SAI_LAM_MAX_LEN} ký tự) cho từng phương án sai để thống kê sau khi chấm lớp.
+              </p>
+              <div className="space-y-2">
+                {cauHoi.phuongAn.slice(0, 4).map((optText, oIdx) => {
+                  const labels = cauHoi.dang === 'nhieu_lua_chon' ? ['A', 'B', 'C', 'D'] : ['a', 'b', 'c', 'd'];
+                  const isCorrectOpt =
+                    cauHoi.dang === 'nhieu_lua_chon'
+                      ? labels[oIdx] === correctLetter
+                      : tfFlags[oIdx] === true;
+                  const val = cauHoi.saiLam?.[String(oIdx)] ?? '';
+                  return (
+                    <div
+                      key={oIdx}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
+                    >
+                      <div className="sm:col-span-4 flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`font-bold shrink-0 ${
+                            isCorrectOpt ? 'text-ok-hover' : 'text-ink'
+                          }`}
+                        >
+                          {labels[oIdx]}.
+                        </span>
+                        <span className="truncate text-ink-2" title={optText}>
+                          {optText.replace(/^[A-Da-d][.)]\s*/, '')}
+                        </span>
+                      </div>
+                      <div className="sm:col-span-8">
+                        {isCorrectOpt && cauHoi.dang === 'nhieu_lua_chon' ? (
+                          <span className="text-[11px] font-medium text-ok-hover">
+                            Đáp án đúng
+                          </span>
+                        ) : (
+                          <input
+                            type="text"
+                            maxLength={SAI_LAM_MAX_LEN}
+                            value={val}
+                            placeholder={
+                              cauHoi.dang === 'dung_sai'
+                                ? 'Lỗi hiểu sai thường gặp (nếu học sinh nhầm ý này)...'
+                                : 'Ví dụ: Quên đổi cm sang m'
+                            }
+                            onChange={(e) => {
+                              const nextText = e.target.value.slice(0, SAI_LAM_MAX_LEN);
+                              const nextMap: Record<string, string> = {
+                                ...(cauHoi.saiLam || {}),
+                              };
+                              if (nextText.trim()) {
+                                nextMap[String(oIdx)] = nextText;
+                              } else {
+                                delete nextMap[String(oIdx)];
+                              }
+                              onSave({
+                                ...cauHoi,
+                                saiLam: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+                              });
+                            }}
+                            className="w-full rounded-lg border border-line-strong bg-white px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
       </div>
     </article>
   );

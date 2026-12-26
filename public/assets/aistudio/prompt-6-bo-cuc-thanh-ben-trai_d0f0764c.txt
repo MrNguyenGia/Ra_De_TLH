@@ -1,0 +1,996 @@
+PROMPT BƯỚC 6: BỐ CỤC MỚI KIỂU WEB (THANH BÊN TRÁI + VÙNG GIỮA) VÀ MÀU SẮC NỔI BẬT
+================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build. Prompt này thay thế các phần 5A liên quan đến thanh tab dưới và menu Xuất; các phần khác của 5A vẫn dùng được.)
+
+Ứng dụng "Ra đề Toán – Lí – Hóa" (Vite + React + TypeScript + Tailwind CSS v4 + lucide-react). Hãy đổi bố cục thành giao diện web chuyên nghiệp:
+
+  +------------------+--------------------------------------------------------+
+  | THANH BÊN TRÁI   |  Thanh trên: Nhóm › Trang                  [4 câu][1 vàng] |
+  | (xanh navy,      +--------------------------------------------------------+
+  |  cố định)        |  VÙNG GIỮA (nội dung chính)                            |
+  |                  |  ┌ Bảng cấu hình ┐ ┌ Băng tiêu đề màu + 4 ô số liệu ┐   |
+  | ▾ SOẠN ĐỀ        |  │ (cột trái)    │ │ Cổng kiểm tra chất lượng        │   |
+  |    Soạn câu hỏi  |  │               │ │ Danh sách câu hỏi (thẻ)         │   |
+  |    Theo tài liệu |  └───────────────┘ └─────────────────────────────────┘   |
+  | ▾ TRỘN & KIỂM TRA|                                                        |
+  | ▾ XUẤT ĐỀ        |                                                        |
+  | ▾ THƯ VIỆN       |                                                        |
+  | [Đề đang soạn]   |                                                        |
+  +------------------+--------------------------------------------------------+
+Trên điện thoại (< 1024 px) thanh bên là ngăn kéo: nút ☰ ở thanh trên mở ra, bấm nền mờ hoặc phím Esc hoặc chọn một mục thì đóng.
+
+NGUYÊN TẮC BẮT BUỘC
+1. Không đổi logic nghiệp vụ: không đổi tên hàm, state, endpoint, kiểu dữ liệu, nội dung đề, LaTeX/TikZ, server.ts.
+2. Giữ nguyên tên hiển thị (accessible name) của các nút điều hướng vì bộ kiểm thử tự động tìm nút theo tên: "Soạn câu hỏi", "Theo tài liệu & ma trận", "Trộn đề", "Kho mẫu", "Mở trong Overleaf", "Tải .zip", "Xuất .tex", "Xóa danh sách", "Đề mẫu Vật lí (4 hình TikZ)". Giữ nguyên các data-testid: nav-tai-lieu-tab, load-physics-figure-sample-btn, compose-open-overleaf-btn, compose-export-zip-btn, compose-export-tex-btn, compose-include-lesson-labels-toggle, empty-physics-figure-sample-btn.
+3. Mỗi nút/hành động chỉ xuất hiện MỘT lần trên màn hình (không để hai nút cùng tên cùng lúc), để tránh nhầm và để kiểm thử không bị lỗi "nhiều phần tử".
+4. Tiếng Việt có dấu cho mọi chữ hiển thị.
+5. Sau mỗi bước chạy: npx tsc --noEmit (sạch) và npm run build (thành công). Cuối cùng chạy npx tsx --test src/utils/*.test.ts và báo số test đạt (không được giảm).
+
+----------------------------------------------------------------------------------------------------
+BƯỚC A. MÀU SẮC VÀ LỚP CSS (thay toàn bộ src/index.css)
+----------------------------------------------------------------------------------------------------
+Bảng màu mới: thanh bên xanh navy #0f1f4d, chữ #e0e7ff, mục đang chọn xanh dương #2563eb, băng tiêu đề chuyển màu xanh dương → chàm, 4 ô số liệu màu xanh / chàm / lục lam / cam. Tất cả cặp chữ-nền đã được kiểm tra tỉ lệ tương phản WCAG AA bằng mã (chữ ≥ 4,5:1; viền ô nhập, vòng focus ≥ 3:1). Tên class nút cũ (btn-primary, btn-secondary, btn-overleaf, btn-tint-blue, btn-tint-emerald, btn-danger-ghost, surface-card, control-input) được giữ nguyên nên mọi component đang dùng tự đổi màu theo.
+
+===== FILE: src/index.css =====
+@import "tailwindcss";
+
+/* ===== Design tokens (đã kiểm tra tương phản WCAG AA, xem bảng trong tài liệu Bước 5) ===== */
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #f1f5fb;
+  --color-ink: #0f172a;
+  --color-ink-2: #475467;
+  --color-ink-3: #667085;
+  --color-line: #e4e7ec;
+  --color-line-strong: #8390a3;
+  --color-brand: #2563eb;
+  --color-brand-hover: #1d4ed8;
+  --color-brand-soft: #eff4ff;
+  --color-ok: #0f766e;
+  --color-ok-hover: #115e59;
+  --color-ok-soft: #ecfdf5;
+  --color-warn-ink: #92400e;
+  --color-warn-soft: #fffbeb;
+  --color-bad-ink: #b42318;
+  --color-bad-soft: #fef3f2;
+
+  --color-accent: #4f46e5;
+  --color-nav: #0f1f4d;
+  --color-nav-2: #172b66;
+  --color-nav-ink: #e0e7ff;
+  --color-nav-mute: #a9b8e8;
+  --color-nav-head: #9fb0e6;
+
+  --radius-ctl: 0.5rem;
+  --radius-card: 0.75rem;
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-card: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+
+  button, [role="tab"], a { touch-action: manipulation; }
+  input, select, textarea { font-size: 16px; } /* tránh iOS tự phóng to khi chạm vào ô nhập */
+  @media (min-width: 640px) { input, select, textarea { font-size: 14px; } }
+
+  ::selection { background: #c7d7fe; }
+}
+
+@layer components {
+  .surface-card {
+    @apply rounded-xl border border-line bg-white shadow-card;
+  }
+
+  .control-input {
+    @apply rounded-lg border border-line-strong bg-white text-ink placeholder:text-ink-3 transition-colors duration-150 focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none disabled:bg-slate-50 disabled:text-ink-3;
+  }
+
+  /* Nút: phẳng, màu đặc, không nhấc lên khi rê chuột */
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-brand-hover active:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:bg-slate-300 disabled:text-white disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-overleaf {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-ok font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-ok-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ok focus-visible:ring-offset-2 disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-white font-semibold text-ink shadow-xs transition-colors duration-150 hover:bg-slate-50 hover:border-ink-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold text-ink-2 transition-colors duration-150 hover:bg-slate-100 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-tint-blue {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-brand-soft font-semibold text-brand transition-colors duration-150 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-tint-emerald {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-ok-soft font-semibold text-ok-hover transition-colors duration-150 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ok focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-danger-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-white font-semibold text-ink-2 transition-colors duration-150 hover:border-rose-300 hover:bg-bad-soft hover:text-bad-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 whitespace-nowrap shrink-0;
+  }
+
+
+  /* ===== Khung ứng dụng: thanh bên trái + vùng giữa ===== */
+  .app-sidebar {
+    @apply fixed inset-y-0 left-0 z-50 flex w-[17rem] max-w-[86vw] flex-col bg-nav text-nav-ink transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:max-w-none lg:translate-x-0 lg:shrink-0;
+  }
+  .app-sidebar[data-open="false"] { @apply max-lg:-translate-x-full max-lg:invisible; }
+  .nav-group-btn {
+    @apply flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] font-bold uppercase tracking-wide text-nav-head transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300;
+  }
+  .nav-item {
+    @apply flex w-full min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-nav-ink transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent;
+  }
+  .nav-item[aria-current="page"] { @apply bg-brand font-semibold text-white shadow-xs; }
+  .nav-item-danger { @apply text-rose-200 hover:bg-rose-500/20 hover:text-white; }
+  .page-banner {
+    @apply relative overflow-hidden rounded-xl bg-gradient-to-r from-blue-700 via-blue-700 to-indigo-700 px-5 py-5 text-white shadow-card sm:px-6;
+  }
+  .stat-tile {
+    @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold tabular-nums;
+  }
+
+  /* Huy hiệu trạng thái */
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums;
+  }
+  .chip-neutral { @apply border-line bg-white text-ink-2; }
+  .chip-info { @apply border-blue-200 bg-brand-soft text-brand; }
+  .chip-ok { @apply border-emerald-200 bg-ok-soft text-ok-hover; }
+  .chip-warn { @apply border-amber-200 bg-warn-soft text-warn-ink; }
+  .chip-bad { @apply border-rose-200 bg-bad-soft text-bad-ink; }
+
+  /* Thanh hành động dính đáy: nút chính luôn nằm trong tầm tay. Trên điện thoại nằm ngay trên thanh tab dưới (cao 56px = bottom-14). */
+  .action-bar {
+    @apply sticky bottom-14 sm:bottom-0 z-20 border-t border-line bg-white/95 backdrop-blur px-3 sm:px-6 py-3;
+  }
+
+  /* Thanh tab dưới cùng trên điện thoại */
+  .bottom-nav {
+    @apply fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-white/95 backdrop-blur sm:hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .bottom-nav a, .bottom-nav button {
+    @apply flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-ink-2;
+  }
+  .bottom-nav [aria-current="page"] { @apply text-brand; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+.katex-display {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.125rem;
+}
+===== END FILE =====
+
+Kiểm tra sau bước A: app vẫn chạy, nút phẳng màu xanh đặc, nền trang xanh rất nhạt (#f1f5fb).
+
+----------------------------------------------------------------------------------------------------
+BƯỚC B. BA FILE MỚI CHO KHUNG TRANG (không sửa file cũ)
+----------------------------------------------------------------------------------------------------
+Tạo thư mục src/components/layout/ và tạo đúng 3 file sau (đã chạy tsc sạch và kiểm thử trên Chrome thật):
+- sidebarState.ts: lưu trạng thái đóng/mở từng nhóm vào trình duyệt (khóa 'rade_toan_li_hoa_sidebar_v1'); dữ liệu hỏng thì dùng mặc định.
+- Sidebar.tsx: thanh bên với các NHÓM XỔ XUỐNG (nút nhóm có mũi tên ˅ ˄, aria-expanded), mục là nút hoặc ô tích chọn; nhóm chứa trang hiện tại tự mở khi chuyển trang nhưng người dùng vẫn đóng lại được; trên điện thoại là ngăn kéo.
+- AppShell.tsx: khung trang gồm thanh bên cố định, thanh trên dính (nút ☰, đường dẫn, chip trạng thái) và vùng giữa tối đa 1200 px.
+
+===== FILE: src/components/layout/sidebarState.ts =====
+// Trạng thái đóng/mở các nhóm trong thanh bên, lưu ở trình duyệt để lần sau mở lại đúng như cũ.
+
+export const SIDEBAR_KEY = 'rade_toan_li_hoa_sidebar_v1';
+
+export type TrangThaiNhom = Record<string, boolean>;
+
+/** Đọc trạng thái đã lưu. Dữ liệu hỏng thì bỏ qua, nhóm chưa có trong dữ liệu dùng giá trị mặc định. */
+export function docTrangThaiNhom(
+  macDinh: TrangThaiNhom,
+  luu: Pick<Storage, 'getItem'> | null | undefined,
+): TrangThaiNhom {
+  const kq: TrangThaiNhom = { ...macDinh };
+  try {
+    const raw = luu?.getItem(SIDEBAR_KEY);
+    if (!raw) return kq;
+    const obj: unknown = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return kq;
+    for (const id of Object.keys(macDinh)) {
+      const v = (obj as Record<string, unknown>)[id];
+      if (typeof v === 'boolean') kq[id] = v;
+    }
+  } catch {
+    // dữ liệu hỏng: dùng mặc định
+  }
+  return kq;
+}
+
+export function ghiTrangThaiNhom(tt: TrangThaiNhom, luu: Pick<Storage, 'setItem'> | null | undefined): void {
+  try {
+    luu?.setItem(SIDEBAR_KEY, JSON.stringify(tt));
+  } catch {
+    // bộ nhớ đầy hoặc bị chặn: bỏ qua
+  }
+}
+
+export function batTatNhom(tt: TrangThaiNhom, id: string): TrangThaiNhom {
+  return { ...tt, [id]: !tt[id] };
+}
+
+/** Nhóm chứa mục đang chọn luôn được mở để người dùng thấy mình đang ở đâu. */
+export function moNhomChuaMuc(tt: TrangThaiNhom, nhom: Array<{ id: string; muc: Array<{ dangChon?: boolean }> }>): TrangThaiNhom {
+  const kq = { ...tt };
+  for (const n of nhom) if (n.muc.some((m) => m.dangChon)) kq[n.id] = true;
+  return kq;
+}
+===== END FILE =====
+
+===== FILE: src/components/layout/Sidebar.tsx =====
+import { useEffect, useId, useMemo, useState, type ComponentType } from 'react';
+import { ChevronDown } from 'lucide-react';
+import {
+  batTatNhom,
+  docTrangThaiNhom,
+  ghiTrangThaiNhom,
+  moNhomChuaMuc,
+  type TrangThaiNhom,
+} from './sidebarState.ts';
+
+type Bieutuong = ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+
+export interface MucSidebar {
+  id: string;
+  nhan: string;
+  Icon: Bieutuong;
+  onChon?: () => void;
+  /** Mục đang là trang hiện tại (đổi màu nền, aria-current). */
+  dangChon?: boolean;
+  voHieu?: boolean;
+  /** Lý do vô hiệu, hiện khi rê chuột. */
+  tieuDe?: string;
+  nguyHiem?: boolean;
+  testId?: string;
+  /** Nếu có: mục là ô tích chọn thay vì nút. */
+  hopTich?: { bat: boolean; doi: (v: boolean) => void };
+  /** Chip nhỏ bên phải (ví dụ số câu). */
+  huyHieu?: string | number;
+}
+
+export interface NhomSidebar {
+  id: string;
+  nhan: string;
+  Icon: Bieutuong;
+  muc: MucSidebar[];
+  moMacDinh?: boolean;
+}
+
+export interface SidebarProps {
+  nhom: NhomSidebar[];
+  /** Đang mở (chỉ có ý nghĩa trên điện thoại, nơi thanh bên là ngăn kéo). */
+  dangMo: boolean;
+  onDong: () => void;
+  tieuDeApp: ReactNodeLike;
+  chanTrang?: ReactNodeLike;
+}
+type ReactNodeLike = React.ReactNode;
+
+function MucNut({ m, onSau }: { m: MucSidebar; onSau: () => void }) {
+  if (m.hopTich) {
+    const { bat, doi } = m.hopTich;
+    return (
+      <label className="nav-item cursor-pointer select-none">
+        <input
+          type="checkbox"
+          data-testid={m.testId}
+          checked={bat}
+          onChange={(e) => doi(e.target.checked)}
+          className="h-4 w-4 shrink-0 rounded border-nav-mute bg-transparent text-brand focus:ring-2 focus:ring-blue-300"
+        />
+        <span className="min-w-0 flex-1">{m.nhan}</span>
+      </label>
+    );
+  }
+  const { Icon } = m;
+  return (
+    <button
+      type="button"
+      data-testid={m.testId}
+      disabled={m.voHieu}
+      title={m.tieuDe}
+      aria-current={m.dangChon ? 'page' : undefined}
+      onClick={() => {
+        m.onChon?.();
+        onSau();
+      }}
+      className={`nav-item ${m.nguyHiem ? 'nav-item-danger' : ''}`}
+    >
+      <Icon className="h-4 w-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 truncate">{m.nhan}</span>
+      {m.huyHieu !== undefined ? (
+        <span className="rounded-full bg-white/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">{m.huyHieu}</span>
+      ) : null}
+    </button>
+  );
+}
+
+function NhomMuc({
+  n,
+  mo,
+  onBatTat,
+  onSau,
+}: {
+  n: NhomSidebar;
+  mo: boolean;
+  onBatTat: () => void;
+  onSau: () => void;
+}) {
+  const id = useId();
+  const { Icon } = n;
+  return (
+    <div className="px-2">
+      <button type="button" className="nav-group-btn" aria-expanded={mo} aria-controls={id} onClick={onBatTat}>
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="flex-1">{n.nhan}</span>
+        <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-200 ${mo ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
+      {mo ? (
+        <ul id={id} className="mb-1 ml-3 space-y-0.5 border-l border-white/15 pl-2">
+          {n.muc.map((m) => (
+            <li key={m.id}>
+              <MucNut m={m} onSau={onSau} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Thanh bên trái: nhóm xổ xuống, nhớ trạng thái; trên điện thoại là ngăn kéo có nền mờ. */
+export function Sidebar({ nhom, dangMo, onDong, tieuDeApp, chanTrang }: SidebarProps) {
+  const macDinh = useMemo(() => Object.fromEntries(nhom.map((n) => [n.id, n.moMacDinh ?? true])), [nhom]);
+  const [tt, setTt] = useState<TrangThaiNhom>(() =>
+    typeof window === 'undefined' ? macDinh : docTrangThaiNhom(macDinh, window.localStorage),
+  );
+  const hienThi = useMemo(() => ({ ...macDinh, ...tt }), [macDinh, tt]);
+
+  // Khi chuyển sang một trang, mở nhóm chứa trang đó. Sau đó người dùng vẫn đóng lại được.
+  const trangDangChon = nhom.flatMap((n) => n.muc.filter((m) => m.dangChon).map((m) => m.id)).join('|');
+  useEffect(() => {
+    setTt((cu) => moNhomChuaMuc({ ...macDinh, ...cu }, nhom));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trangDangChon]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') ghiTrangThaiNhom(tt, window.localStorage);
+  }, [tt]);
+
+  useEffect(() => {
+    if (!dangMo) return;
+    const dongBangEsc = (e: KeyboardEvent) => e.key === 'Escape' && onDong();
+    document.addEventListener('keydown', dongBangEsc);
+    return () => document.removeEventListener('keydown', dongBangEsc);
+  }, [dangMo, onDong]);
+
+  return (
+    <>
+      {dangMo ? (
+        <div className="fixed inset-0 z-40 bg-slate-900/50 lg:hidden" onClick={onDong} aria-hidden />
+      ) : null}
+      <aside className="app-sidebar" data-open={dangMo} aria-label="Menu chính">
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-white/10 px-4">{tieuDeApp}</div>
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto py-3" aria-label="Điều hướng và thao tác">
+          {nhom.map((n) => (
+            <NhomMuc
+              key={n.id}
+              n={n}
+              mo={!!hienThi[n.id]}
+              onBatTat={() => setTt((cu) => batTatNhom({ ...macDinh, ...cu }, n.id))}
+              onSau={onDong}
+            />
+          ))}
+        </nav>
+        {chanTrang ? <div className="shrink-0 border-t border-white/10 p-3">{chanTrang}</div> : null}
+      </aside>
+    </>
+  );
+}
+===== END FILE =====
+
+===== FILE: src/components/layout/AppShell.tsx =====
+import { Menu } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+export interface AppShellProps {
+  /** Thanh bên (thành phần <Sidebar />). */
+  thanhBen: ReactNode;
+  /** Đường dẫn nhỏ trên thanh trên, ví dụ "Soạn đề / Soạn câu hỏi". */
+  duongDan: ReactNode;
+  /** Các chip bên phải thanh trên. */
+  trangThai?: ReactNode;
+  onMoMenu: () => void;
+  children: ReactNode;
+}
+
+/** Khung trang: thanh bên trái cố định, bên phải là thanh trên dính + vùng nội dung ở giữa. */
+export function AppShell({ thanhBen, duongDan, trangThai, onMoMenu, children }: AppShellProps) {
+  return (
+    <div className="flex min-h-screen text-ink lg:items-start">
+      {thanhBen}
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-white/90 px-3 backdrop-blur sm:px-6">
+          <button
+            type="button"
+            onClick={onMoMenu}
+            className="btn-ghost h-10 w-10 shrink-0 lg:hidden"
+            aria-label="Mở menu"
+          >
+            <Menu className="h-5 w-5" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1 truncate text-sm font-semibold text-ink-2">{duongDan}</div>
+          <div className="flex shrink-0 items-center gap-2">{trangThai}</div>
+        </header>
+        <main className="mx-auto w-full max-w-[1200px] flex-1 px-3 py-5 sm:px-6 sm:py-6">{children}</main>
+        <footer className="border-t border-line bg-white/70 px-3 py-3 text-xs text-ink-3 sm:px-6">
+          Ra đề Toán - Lí - Hóa · Công thức KaTeX và mhchem · Xuất Overleaf và ZIP
+        </footer>
+      </div>
+    </div>
+  );
+}
+===== END FILE =====
+
+Kiểm tra sau bước B: npx tsc --noEmit sạch. Chưa dùng ở đâu nên giao diện chưa đổi.
+
+----------------------------------------------------------------------------------------------------
+BƯỚC C. NỐI VÀO src/App.tsx (chỉ sửa giao diện, giữ nguyên mọi hàm xử lý)
+----------------------------------------------------------------------------------------------------
+Làm đúng các việc sau. Ở cuối có bản diff đầy đủ đã được áp dụng và kiểm thử thành công, dùng để đối chiếu; nếu App.tsx của bạn khác bản gốc thì làm theo các việc, không áp diff máy móc.
+
+C1. Import thêm từ lucide-react: Download, FilePenLine, FileText, Library, Shapes, Shuffle, Sigma (giữ các biểu tượng đang dùng). Import AppShell từ './components/layout/AppShell.tsx' và Sidebar, kiểu NhomSidebar từ './components/layout/Sidebar.tsx'.
+
+C2. Trong thân component App, ngay sau dòng tính expectedTotal, thêm:
+  - state menuMo (boolean) và hàm dongMenu bằng useCallback.
+  - Ba hàm exportTex, openOverleaf, exportZip: đưa NGUYÊN VĂN logic đang nằm trong onClick của ba nút "Xuất .tex", "Mở trong Overleaf", "Tải .zip" ở đầu danh sách câu hỏi (vẫn bọc trong handleConfirmYellowExport, vẫn dùng matrixStructurePreset, customTemplates, examStylePrefs, includeLessonLabels như cũ). Chỉ gom phần lặp lại (tiêu đề đề, cấu trúc phần, kiểu xuất) thành vài hằng/hàm nhỏ.
+  - khongXuatDuoc = chưa có câu hỏi, hoặc !qualityReport.datChuanXuat, hoặc đang chạy cổng chất lượng; lyDoKhongXuat là chuỗi tiếng Việt giải thích (dùng làm title của nút bị khóa).
+  - Bảng TEN_TRANG cho đường dẫn (soan_de: Soạn đề › Soạn câu hỏi; tai_lieu: Soạn đề › Theo tài liệu & ma trận; tron_de: Trộn & kiểm tra › Trộn đề; kho_mau_hinh: Thư viện › Kho mẫu hình).
+  - Mảng nhomSidebar (kiểu NhomSidebar[]) gồm 4 nhóm: "Soạn đề" (Soạn câu hỏi, Theo tài liệu & ma trận, Đề mẫu Vật lí (4 hình TikZ), Đề mẫu Toán · Lí · Hóa), "Trộn & kiểm tra" (Trộn đề), "Xuất đề" (Mở trong Overleaf, Tải .zip, Xuất .tex, ô tích "Kèm nhãn bài SGK trong lời giải", Xóa danh sách – kiểu nguyHiem, giữ bước xác nhận nếu hàm handleClearAll đã có), "Thư viện" (Kho mẫu). Mục của trang hiện tại có dangChon: activeTab === '...'.
+
+C3. Thay toàn bộ khung return: bỏ thẻ <header> cũ (thanh tab chữ + nút "Nạp đề mẫu"), bỏ thẻ <main> bọc ngoài và <footer> cũ. Bọc nội dung bằng <AppShell> (props: thanhBen = <Sidebar .../>, duongDan, trangThai, onMoMenu). Phần nội dung bên trong AppShell là chuỗi điều kiện theo activeTab giữ nguyên (DiagramBankView, DocumentMatrixView, ExamShufflerView, màn hình Soạn câu hỏi). <ExportConfirmModal /> đặt cạnh <AppShell> (bọc cả hai trong <>...</>).
+  - trangThai: nếu có câu hỏi thì hiện chip "{n} câu" (chip chip-info), thêm "{n} vàng" (chip-warn) và "{n} đỏ" (chip-bad) khi > 0; nếu chưa có thì chip-neutral "Chưa có câu hỏi".
+  - Thanh bên: tieuDeApp là nút (về trang Soạn câu hỏi) gồm ô biểu tượng Sigma nền gradient xanh → chàm, tên "Ra đề Toán - Lí - Hóa", dòng phụ "Soạn đề · LaTeX · Overleaf". chanTrang là thẻ nhỏ "Đề đang soạn: {n} câu · {môn} · {lớp}".
+
+C4. Màn hình "Soạn câu hỏi": đổi lưới 2 cột từ lg: sang xl: (xl:grid-cols-12, cấu hình xl:col-span-4, danh sách xl:col-span-8) vì có thanh bên chiếm chỗ. Thay khối "Workspace Summary Bar" (tiêu đề + dãy 6 nút) bằng băng tiêu đề màu: <div className="page-banner"> chứa h1 "Danh sách câu hỏi ({n})", một dòng mô tả, và lưới 4 ô số liệu (class stat-tile) đếm số câu theo 4 dạng với màu lần lượt bg-blue-100 text-blue-900, bg-indigo-100 text-indigo-900, bg-teal-100 text-teal-900, bg-orange-100 text-orange-900. Các nút Đề mẫu, Xuất .tex, Mở trong Overleaf, Tải .zip, Xóa danh sách và ô tích nhãn bài ĐÃ CHUYỂN sang thanh bên nên XÓA khỏi khối này (để mỗi nút chỉ xuất hiện một lần). Nút ở màn hình trống ("Xem bộ đề mẫu...", "Đề mẫu Vật lí (4 hình TikZ)" với data-testid empty-physics-figure-sample-btn) giữ nguyên.
+
+----------------------------------------------------------------------------------------------------
+NGHIỆM THU (làm đủ rồi mới báo xong)
+----------------------------------------------------------------------------------------------------
+[ ] tsc sạch; npm run build thành công; npx tsx --test src/utils/*.test.ts không giảm số test đạt.
+[ ] Màn 1360 px: thanh bên xanh navy cố định bên trái (không cuộn theo trang), vùng giữa có cấu hình + danh sách; thanh trên hiện đường dẫn "Nhóm › Trang" và chip số câu.
+[ ] Bấm mũi tên ở tiêu đề mỗi nhóm thì nhóm đóng/mở; tải lại trang vẫn giữ trạng thái; Tab tới nhóm rồi nhấn Enter hoạt động.
+[ ] Chuyển trang (Trộn đề, Theo tài liệu & ma trận, Kho mẫu) vẫn hoạt động, thanh bên đánh dấu đúng trang đang chọn (nền xanh).
+[ ] Chưa có câu hỏi: "Mở trong Overleaf", "Tải .zip", "Xuất .tex", "Xóa danh sách" mờ đi và rê chuột hiện lý do. Có câu hỏi đạt chuẩn: các nút hoạt động, vẫn hiện hộp xác nhận khi còn câu vàng.
+[ ] Màn 390 px: không cuộn ngang (document.documentElement.scrollWidth ≤ 390); thanh bên ẩn, nút ☰ mở ngăn kéo, bấm mục thì ngăn kéo đóng; khi đóng, các nút trong ngăn kéo không còn tab được.
+[ ] Không có nút nào xuất hiện hai lần cùng lúc; nội dung đề, công thức KaTeX, hình TikZ và các tệp xuất không đổi so với trước.
+
+----------------------------------------------------------------------------------------------------
+PHỤ LỤC: BẢN DIFF CỦA src/App.tsx ĐÃ ÁP DỤNG VÀ KIỂM THỬ (để đối chiếu)
+----------------------------------------------------------------------------------------------------
+--- /tmp/App.tsx.before	2026-12-22 12:12:59.968146558 +0700
++++ src/App.tsx	2026-12-22 12:13:00.056374691 +0700
+@@ -3,11 +3,20 @@
+   AlertCircle,
+   Archive,
+   BookOpen,
++  Download,
+   ExternalLink,
+   FileCode2,
++  FilePenLine,
+   FileQuestion,
++  FileText,
++  Library,
++  Shapes,
++  Shuffle,
++  Sigma,
+   Trash2,
+ } from 'lucide-react';
++import { AppShell } from './components/layout/AppShell.tsx';
++import { Sidebar, type NhomSidebar } from './components/layout/Sidebar.tsx';
+ import { ConfigPanel } from './components/ConfigPanel.tsx';
+ import { DiagramBankView } from './components/DiagramBankView.tsx';
+ import type { SaveToBankPayload } from './components/DiagramPreview.tsx';
+@@ -574,88 +583,171 @@
+ 
+   const expectedTotal = tongSoCauHoi(config.soCauTheoDang);
+ 
+-  return (
+-    <div className="min-h-screen flex flex-col text-slate-900">
+-      {/* Three-zone Top Bar Contract */}
+-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 shadow-[0_1px_12px_rgba(15,23,42,0.04)]">
+-        <div className="max-w-[1360px] mx-auto px-2.5 sm:px-6 lg:px-8 min-h-14 sm:h-16 py-2 sm:py-0 flex items-center justify-between gap-1.5 sm:gap-8">
+-          <a
+-            href="#top"
+-            onClick={(e) => {
+-              e.preventDefault();
+-              setActiveTab('soan_de');
+-            }}
+-            className="text-[12px] sm:text-lg font-bold tracking-tight text-slate-900 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
+-          >
+-            <span className="sm:hidden">Toán-Lí-Hóa</span>
+-            <span className="hidden sm:inline">Ra đề Toán - Lí - Hóa</span>
+-          </a>
+-
+-          <nav aria-label="Điều hướng chính" className="flex items-center gap-1.5 sm:gap-7">
+-            <button
+-              type="button"
+-              onClick={() => setActiveTab('soan_de')}
+-              className={`py-2 text-[11px] sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+-                activeTab === 'soan_de'
+-                  ? 'border-blue-600 text-blue-700'
+-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+-              }`}
+-            >
+-              <span className="sm:hidden">Soạn đề</span>
+-              <span className="hidden sm:inline">Soạn câu hỏi</span>
+-            </button>
+-            <button
+-              type="button"
+-              data-testid="nav-tai-lieu-tab"
+-              onClick={() => setActiveTab('tai_lieu')}
+-              className={`py-2 text-[11px] sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+-                activeTab === 'tai_lieu'
+-                  ? 'border-blue-600 text-blue-700'
+-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+-              }`}
+-            >
+-              <span className="sm:hidden">Tài liệu</span>
+-              <span className="hidden sm:inline">Theo tài liệu &amp; ma trận</span>
+-            </button>
+-            <button
+-              type="button"
+-              onClick={() => setActiveTab('tron_de')}
+-              className={`py-2 text-[11px] sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+-                activeTab === 'tron_de'
+-                  ? 'border-blue-600 text-blue-700'
+-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+-              }`}
+-            >
+-              Trộn đề
+-            </button>
+-            <button
+-              type="button"
+-              onClick={() => setActiveTab('kho_mau_hinh')}
+-              className={`py-2 text-[11px] sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+-                activeTab === 'kho_mau_hinh'
+-                  ? 'border-blue-600 text-blue-700'
+-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+-              }`}
+-            >
+-              Kho mẫu
+-            </button>
+-          </nav>
+-
+-          <div className="shrink-0">
+-            <button
+-              type="button"
+-              onClick={handleLoadSample}
+-              className="btn-primary px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs cursor-pointer"
+-            >
+-              <BookOpen className="w-3.5 h-3.5 hidden sm:inline" aria-hidden="true" />
+-              <span className="sm:hidden">Đề mẫu</span>
+-              <span className="hidden sm:inline">Nạp đề mẫu</span>
+-            </button>
+-          </div>
+-        </div>
+-      </header>
++  const [menuMo, setMenuMo] = useState(false);
++  const dongMenu = useCallback(() => setMenuMo(false), []);
++
++  const tieuDeXuat = `ĐỀ KIỂM TRA MÔN ${config.mon.toUpperCase()}`;
++  const layCauTrucXuat = () => matrixStructurePreset?.phan ?? taoCauTrucKhopNganHang(questions);
++  const kieuXuat = () => ({
++    ...examStylePrefs,
++    includeLessonLabels: examStylePrefs.includeLessonLabels || includeLessonLabels,
++  });
++
++  const exportTex = () => {
++    handleConfirmYellowExport(() => {
++      const tex = xuatDanhSachCauHoiTexHoanChinh(
++        questions,
++        tieuDeXuat,
++        customTemplates,
++        examStylePrefs.mode === 'solution',
++        includeLessonLabels,
++        kieuXuat(),
++        layCauTrucXuat(),
++      );
++      taiXuongFileTex(tex, 'de-thi.tex');
++    });
++  };
+ 
+-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7">
++  const openOverleaf = () => {
++    handleConfirmYellowExport(() => {
++      const tex = xuatDanhSachCauHoiTexHoanChinh(
++        questions,
++        tieuDeXuat,
++        customTemplates,
++        examStylePrefs.mode === 'solution',
++        includeLessonLabels,
++        kieuXuat(),
++        layCauTrucXuat(),
++      );
++      moDuAnTrongOverleaf([{ name: 'main.tex', content: tex }]);
++    });
++  };
++
++  const exportZip = () => {
++    handleConfirmYellowExport(() => {
++      const files = taoBoFileLaTeXChoDanhSach(
++        questions,
++        tieuDeXuat,
++        customTemplates,
++        layCauTrucXuat(),
++        includeLessonLabels,
++        kieuXuat(),
++      );
++      void taiXuongZipLaTeX(files, 'bo-de-latex.zip');
++    });
++  };
++
++  const khongXuatDuoc = questions.length === 0 || !qualityReport.datChuanXuat || isRunningQualityGate;
++  const lyDoKhongXuat =
++    questions.length === 0
++      ? 'Chưa có câu hỏi nào để xuất'
++      : !qualityReport.datChuanXuat
++        ? `Còn ${qualityReport.soDo} câu lỗi (Đỏ) chưa đạt chuẩn xuất`
++        : undefined;
++
++  const TEN_TRANG: Record<TabKey, [string, string]> = {
++    soan_de: ['Soạn đề', 'Soạn câu hỏi'],
++    tai_lieu: ['Soạn đề', 'Theo tài liệu & ma trận'],
++    tron_de: ['Trộn & kiểm tra', 'Trộn đề'],
++    kho_mau_hinh: ['Thư viện', 'Kho mẫu hình'],
++  };
++
++  const nhomSidebar: NhomSidebar[] = [
++    {
++      id: 'soan',
++      nhan: 'Soạn đề',
++      Icon: FilePenLine,
++      muc: [
++        { id: 'soan_de', nhan: 'Soạn câu hỏi', Icon: FilePenLine, dangChon: activeTab === 'soan_de', onChon: () => setActiveTab('soan_de') },
++        { id: 'tai_lieu', nhan: 'Theo tài liệu & ma trận', Icon: FileText, dangChon: activeTab === 'tai_lieu', testId: 'nav-tai-lieu-tab', onChon: () => setActiveTab('tai_lieu') },
++        { id: 'mau_vl', nhan: 'Đề mẫu Vật lí (4 hình TikZ)', Icon: BookOpen, testId: 'load-physics-figure-sample-btn', onChon: handleLoadPhysicsSample },
++        { id: 'mau_tlh', nhan: 'Đề mẫu Toán · Lí · Hóa', Icon: BookOpen, onChon: handleLoadSample },
++      ],
++    },
++    {
++      id: 'tron',
++      nhan: 'Trộn & kiểm tra',
++      Icon: Shuffle,
++      muc: [{ id: 'tron_de', nhan: 'Trộn đề', Icon: Shuffle, dangChon: activeTab === 'tron_de', onChon: () => setActiveTab('tron_de') }],
++    },
++    {
++      id: 'xuat',
++      nhan: 'Xuất đề',
++      Icon: Download,
++      muc: [
++        { id: 'overleaf', nhan: 'Mở trong Overleaf', Icon: ExternalLink, testId: 'compose-open-overleaf-btn', voHieu: khongXuatDuoc, tieuDe: lyDoKhongXuat, onChon: openOverleaf },
++        { id: 'zip', nhan: 'Tải .zip', Icon: Archive, testId: 'compose-export-zip-btn', voHieu: khongXuatDuoc, tieuDe: lyDoKhongXuat, onChon: exportZip },
++        { id: 'tex', nhan: 'Xuất .tex', Icon: FileCode2, testId: 'compose-export-tex-btn', voHieu: khongXuatDuoc, tieuDe: lyDoKhongXuat, onChon: exportTex },
++        { id: 'nhan', nhan: 'Kèm nhãn bài SGK trong lời giải', Icon: FileText, testId: 'compose-include-lesson-labels-toggle', hopTich: { bat: includeLessonLabels, doi: setIncludeLessonLabels } },
++        { id: 'xoa', nhan: 'Xóa danh sách', Icon: Trash2, nguyHiem: true, voHieu: questions.length === 0, onChon: handleClearAll },
++      ],
++    },
++    {
++      id: 'thuvien',
++      nhan: 'Thư viện',
++      Icon: Library,
++      muc: [{ id: 'kho', nhan: 'Kho mẫu', Icon: Shapes, dangChon: activeTab === 'kho_mau_hinh', onChon: () => setActiveTab('kho_mau_hinh') }],
++    },
++  ];
++  const [nhomTrang, tenTrang] = TEN_TRANG[activeTab];
++
++  return (
++    <>
++      <AppShell
++        onMoMenu={() => setMenuMo(true)}
++        duongDan={
++          <span>
++            <span className="text-ink-3">{nhomTrang}</span>
++            <span className="mx-1.5 text-ink-3" aria-hidden="true">›</span>
++            <span className="text-ink">{tenTrang}</span>
++          </span>
++        }
++        trangThai={
++          questions.length > 0 ? (
++            <>
++              <span className="chip chip-info">{questions.length} câu</span>
++              {qualityReport.soVang > 0 ? <span className="chip chip-warn">{qualityReport.soVang} vàng</span> : null}
++              {qualityReport.soDo > 0 ? <span className="chip chip-bad">{qualityReport.soDo} đỏ</span> : null}
++            </>
++          ) : (
++            <span className="chip chip-neutral">Chưa có câu hỏi</span>
++          )
++        }
++        thanhBen={
++          <Sidebar
++            nhom={nhomSidebar}
++            dangMo={menuMo}
++            onDong={dongMenu}
++            tieuDeApp={
++              <button
++                type="button"
++                onClick={() => {
++                  setActiveTab('soan_de');
++                  dongMenu();
++                }}
++                className="flex min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
++                aria-label="Về trang Soạn câu hỏi"
++              >
++                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-indigo-500 text-white shadow-xs">
++                  <Sigma className="h-5 w-5" aria-hidden="true" />
++                </span>
++                <span className="min-w-0">
++                  <span className="block truncate font-display text-[15px] font-bold leading-tight text-white">Ra đề Toán - Lí - Hóa</span>
++                  <span className="block truncate text-xs text-nav-mute">Soạn đề · LaTeX · Overleaf</span>
++                </span>
++              </button>
++            }
++            chanTrang={
++              <div className="rounded-lg bg-white/10 px-3 py-2.5 text-xs text-nav-ink">
++                <p className="font-semibold text-white">Đề đang soạn</p>
++                <p className="mt-0.5 tabular-nums">
++                  {questions.length} câu · {config.mon} · {config.lop}
++                </p>
++              </div>
++            }
++          />
++        }
++      >
+         {activeTab === 'kho_mau_hinh' ? (
+           <DiagramBankView
+             extraTemplates={customTemplates}
+@@ -740,8 +832,8 @@
+             }}
+           />
+         ) : (
+-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+-            <div className="lg:col-span-4">
++          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
++            <div className="xl:col-span-4">
+               <ConfigPanel
+                 config={config}
+                 isGenerating={isGenerating}
+@@ -752,159 +844,31 @@
+ 
+             <section
+               aria-label="Danh sách câu hỏi"
+-              className="lg:col-span-8 space-y-4"
++              className="xl:col-span-8 space-y-4"
+             >
+-              {/* Workspace Summary Bar */}
+-              <div className="surface-card px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+-                <div>
+-                  <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+-                    Danh sách câu hỏi ({questions.length})
+-                  </h1>
+-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+-                    {DANH_SACH_DANG_CAU_HO.map((dang, idx) => (
+-                      <span key={dang} className="inline-flex items-center gap-2">
+-                        {idx > 0 && <span aria-hidden="true">·</span>}
+-                        <span className="tabular-nums">
+-                          {NHAN_DANG_CAU_HO[dang]}: <strong className="font-semibold text-slate-700">{countsByType[dang] || 0}</strong>
+-                        </span>
+-                      </span>
+-                    ))}
+-                  </div>
+-                </div>
+-
+-                <div className="flex flex-wrap items-center gap-2">
+-                  <button
+-                    type="button"
+-                    data-testid="load-physics-figure-sample-btn"
+-                    onClick={handleLoadPhysicsSample}
+-                    className="btn-tint-blue px-3 py-2 text-xs cursor-pointer"
+-                  >
+-                    <BookOpen className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+-                    Đề mẫu Vật lí (4 hình TikZ)
+-                  </button>
+-                  {questions.length > 0 && (
+-                    <>
+-                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer mr-1">
+-                        <input
+-                          type="checkbox"
+-                          data-testid="compose-include-lesson-labels-toggle"
+-                          checked={includeLessonLabels}
+-                          onChange={(e) => setIncludeLessonLabels(e.target.checked)}
+-                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+-                        />
+-                        <span>Kèm nhãn bài SGK trong lời giải</span>
+-                      </label>
+-                      <button
+-                        type="button"
+-                        data-testid="compose-export-tex-btn"
+-                        disabled={!qualityReport.datChuanXuat || isRunningQualityGate}
+-                        title={
+-                          !qualityReport.datChuanXuat
+-                            ? `Còn ${qualityReport.soDo} câu lỗi (Đỏ) chưa đạt chuẩn xuất`
+-                            : undefined
+-                        }
+-                        onClick={() => {
+-                          handleConfirmYellowExport(() => {
+-                            const phan =
+-                              matrixStructurePreset?.phan ?? taoCauTrucKhopNganHang(questions);
+-                            const tex = xuatDanhSachCauHoiTexHoanChinh(
+-                              questions,
+-                              `ĐỀ KIỂM TRA MÔN ${config.mon.toUpperCase()}`,
+-                              customTemplates,
+-                              examStylePrefs.mode === 'solution',
+-                              includeLessonLabels,
+-                              {
+-                                ...examStylePrefs,
+-                                includeLessonLabels:
+-                                  examStylePrefs.includeLessonLabels || includeLessonLabels,
+-                              },
+-                              phan,
+-                            );
+-                            taiXuongFileTex(tex, 'de-thi.tex');
+-                          });
+-                        }}
+-                        className="btn-secondary px-3.5 py-2 text-xs cursor-pointer"
+-                      >
+-                        <FileCode2 className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+-                        Xuất .tex
+-                      </button>
+-                      <button
+-                        type="button"
+-                        data-testid="compose-open-overleaf-btn"
+-                        disabled={!qualityReport.datChuanXuat || isRunningQualityGate}
+-                        title={
+-                          !qualityReport.datChuanXuat
+-                            ? `Còn ${qualityReport.soDo} câu lỗi (Đỏ) chưa đạt chuẩn xuất`
+-                            : undefined
+-                        }
+-                        onClick={() => {
+-                          handleConfirmYellowExport(() => {
+-                            const phan =
+-                              matrixStructurePreset?.phan ?? taoCauTrucKhopNganHang(questions);
+-                            const tex = xuatDanhSachCauHoiTexHoanChinh(
+-                              questions,
+-                              `ĐỀ KIỂM TRA MÔN ${config.mon.toUpperCase()}`,
+-                              customTemplates,
+-                              examStylePrefs.mode === 'solution',
+-                              includeLessonLabels,
+-                              {
+-                                ...examStylePrefs,
+-                                includeLessonLabels:
+-                                  examStylePrefs.includeLessonLabels || includeLessonLabels,
+-                              },
+-                              phan,
+-                            );
+-                            moDuAnTrongOverleaf([{ name: 'main.tex', content: tex }]);
+-                          });
+-                        }}
+-                        className="btn-overleaf px-3.5 py-2 text-xs cursor-pointer"
+-                      >
+-                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+-                        Mở trong Overleaf
+-                      </button>
+-                      <button
+-                        type="button"
+-                        data-testid="compose-export-zip-btn"
+-                        disabled={!qualityReport.datChuanXuat || isRunningQualityGate}
+-                        title={
+-                          !qualityReport.datChuanXuat
+-                            ? `Còn ${qualityReport.soDo} câu lỗi (Đỏ) chưa đạt chuẩn xuất`
+-                            : undefined
+-                        }
+-                        onClick={() => {
+-                          handleConfirmYellowExport(() => {
+-                            const phan =
+-                              matrixStructurePreset?.phan ?? taoCauTrucKhopNganHang(questions);
+-                            const files = taoBoFileLaTeXChoDanhSach(
+-                              questions,
+-                              `ĐỀ KIỂM TRA MÔN ${config.mon.toUpperCase()}`,
+-                              customTemplates,
+-                              phan,
+-                              includeLessonLabels,
+-                              {
+-                                ...examStylePrefs,
+-                                includeLessonLabels:
+-                                  examStylePrefs.includeLessonLabels || includeLessonLabels,
+-                              },
+-                            );
+-                            void taiXuongZipLaTeX(files, 'bo-de-latex.zip');
+-                          });
+-                        }}
+-                        className="btn-tint-blue px-3.5 py-2 text-xs cursor-pointer"
+-                      >
+-                        <Archive className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+-                        Tải .zip
+-                      </button>
+-                      <button
+-                        type="button"
+-                        onClick={handleClearAll}
+-                        className="btn-danger-ghost px-3.5 py-2 text-xs cursor-pointer"
+-                      >
+-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+-                        Xóa danh sách
+-                      </button>
+-                    </>
+-                  )}
++              {/* Băng tiêu đề trang */}
++              <div className="page-banner">
++                <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
++                  Danh sách câu hỏi ({questions.length})
++                </h1>
++                <p className="mt-1 text-sm text-blue-100">
++                  Chọn môn, lớp, chủ đề ở bảng cấu hình, tạo câu hỏi rồi xuất đề từ menu bên trái.
++                </p>
++                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
++                  {DANH_SACH_DANG_CAU_HO.map((dang, idx) => {
++                    const mau = [
++                      'bg-blue-100 text-blue-900',
++                      'bg-indigo-100 text-indigo-900',
++                      'bg-teal-100 text-teal-900',
++                      'bg-orange-100 text-orange-900',
++                    ][idx % 4];
++                    return (
++                      <div key={dang} className={`stat-tile ${mau}`}>
++                        <span className="text-xl font-bold leading-none">{countsByType[dang] || 0}</span>
++                        <span className="leading-tight">{NHAN_DANG_CAU_HO[dang]}</span>
++                      </div>
++                    );
++                  })}
+                 </div>
+               </div>
+ 
+@@ -1033,14 +997,7 @@
+             </section>
+           </div>
+         )}
+-      </main>
+-
+-      <footer className="border-t border-slate-200/80 bg-white/80 backdrop-blur-sm py-4 mt-8">
+-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+-          <span>Ra đề Toán - Lí - Hóa · Hiển thị công thức KaTeX &amp; mhchem</span>
+-          <span>Kho mẫu hình sinh mã TikZ chuẩn xác · Xuất Overleaf &amp; ZIP</span>
+-        </div>
+-      </footer>
++      </AppShell>
+ 
+       <ExportConfirmModal
+         open={pendingExportAction !== null}
+@@ -1052,6 +1009,6 @@
+           fn?.();
+         }}
+       />
+-    </div>
++    </>
+   );
+ }

@@ -1,0 +1,507 @@
+PROMPT BƯỚC 8B: QUAY LẠI · TẠM DỪNG · TIẾP THEO
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build)
+
+BỐI CẢNH: THANH "QUAY LẠI · TẠM DỪNG · TIẾP THEO" (BƯỚC 8B)
+Tab "Theo tài liệu & ma trận" có 7 bước. Thêm thanh điều hướng cố định ở cuối màn hình, hiện ở mọi bước:
+- Quay lại: về bước trước (tắt ở Bước 1).
+- Tiếp theo: sang bước sau; chỉ bật khi bước hiện tại đủ điều kiện (ví dụ Bước 2 cần có chủ đề, Bước 3 cần có câu trong ma trận, Bước 4 cần ma trận hợp lệ, Bước 5-6 cần đã có câu hỏi). Chưa đủ điều kiện thì thanh nêu lý do.
+- Tạm dừng / Tiếp tục: dùng được khi app đang phân tích tài liệu (Bước 1) hoặc đang soạn đề (Bước 5). Phân tích: dừng ngay, các phần đã xong được giữ (đã lưu bộ nhớ đệm), bấm Tiếp tục thì chỉ làm phần còn lại. Soạn đề: app chia ma trận thành các lô nhỏ (tối đa 6 câu/lô); tạm dừng giữ các câu đã soạn, tiếp tục thì soạn các lô còn lại (lô đang dở được soạn lại). Lỗi giữa chừng (ví dụ 429) cũng dừng ở đúng lô đó và cho bấm Tiếp tục.
+Điều kiện: đã có tab "Theo tài liệu & ma trận" với 7 bước. Không cần sửa máy chủ.
+
+QUY TẮC KHI TẠO FILE / SỬA FILE TỪ PROMPT NÀY
+- File mới: tạo đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu). Không sửa, không "tối ưu", không đổi tên hàm hay tên data-testid.
+- Sửa file có sẵn: chỉ làm đúng các chỗ sửa được nêu. Mỗi chỗ có dòng "TÌM" (đoạn có sẵn để định vị) và đoạn "MÃ MỚI" (chép nguyên văn, giữa <<<MÃ MỚI và >>>HẾT MÃ MỚI). Không đổi gì khác trong file đó.
+- Không cài thêm thư viện. Không đổi file nào khác ngoài các file được nêu.
+- Dữ liệu đề của thầy cô nằm trong trình duyệt; không ghi nội dung câu hỏi hay khóa API vào nhật ký.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 8B
+----------------------------------------------------------------------------------------------------
+PHẦN 1. Tạo 2 file mới (nếu đã có thì ghi đè):
+
+===== FILE: src/utils/wizardRun.ts =====
+// Điều khiển quy trình nhiều bước: chia kế hoạch soạn đề thành lô, chạy từng lô có thể tạm dừng/tiếp tục,
+// và luật cho phép sang bước kế tiếp. Module thuần, không phụ thuộc giao diện.
+
+import type { KeHoachSinhCauHoi } from './matrixExam.ts';
+
+/** Chia kế hoạch thành các lô ≤ toiDa câu (một ô nhiều câu được tách nhỏ), giữ nguyên thứ tự. */
+export function chiaKeHoachTheoLo(plan: KeHoachSinhCauHoi[], toiDa = 6): KeHoachSinhCauHoi[][] {
+  const gioiHan = Math.max(1, Math.floor(toiDa));
+  const lo: KeHoachSinhCauHoi[][] = [];
+  let hienTai: KeHoachSinhCauHoi[] = [];
+  let dem = 0;
+  for (const muc of plan) {
+    let con = Math.max(0, Math.floor(Number(muc.soCau) || 0));
+    while (con > 0) {
+      const lay = Math.min(con, gioiHan - dem);
+      hienTai.push({ ...muc, soCau: lay });
+      dem += lay;
+      con -= lay;
+      if (dem >= gioiHan) {
+        lo.push(hienTai);
+        hienTai = [];
+        dem = 0;
+      }
+    }
+  }
+  if (hienTai.length) lo.push(hienTai);
+  return lo;
+}
+
+export type KetThucChayLo = 'xong' | 'tam_dung' | 'huy' | 'loi';
+
+export interface KetQuaChayLo<T> {
+  trangThai: KetThucChayLo;
+  /** Kết quả của các lô đã xong trong lần chạy này, theo thứ tự. */
+  ketQua: T[];
+  /** Chỉ số lô sẽ chạy tiếp khi bấm "Tiếp tục". */
+  tiepTheo: number;
+  loi?: unknown;
+}
+
+export interface DieuKhienChayLo {
+  /** true khi thầy cô bấm Tạm dừng. */
+  daTamDung: () => boolean;
+  /** true khi thầy cô bấm Hủy hẳn. */
+  daHuy?: () => boolean;
+}
+
+function laLoiHuy(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { name?: string }).name === 'AbortError';
+}
+
+/**
+ * Chạy lần lượt các lô từ chỉ số batDauTu. Kiểm tra tạm dừng/hủy trước mỗi lô và khi một lô bị ngắt.
+ * Lô bị ngắt giữa chừng không tính là xong nên được chạy lại khi tiếp tục.
+ * Lỗi khác (429, mạng) dừng ở đúng lô đó, giữ nguyên kết quả các lô trước.
+ */
+export async function chayTheoLo<L, T>(
+  lo: L[],
+  batDauTu: number,
+  chay: (l: L, chiSo: number) => Promise<T>,
+  dk: DieuKhienChayLo,
+  onLoXong?: (ketQuaLo: T, chiSo: number) => void,
+): Promise<KetQuaChayLo<T>> {
+  const ketQua: T[] = [];
+  let i = Math.max(0, batDauTu);
+  while (i < lo.length) {
+    if (dk.daHuy?.()) return { trangThai: 'huy', ketQua, tiepTheo: i };
+    if (dk.daTamDung()) return { trangThai: 'tam_dung', ketQua, tiepTheo: i };
+    try {
+      const r = await chay(lo[i], i);
+      if (dk.daHuy?.()) return { trangThai: 'huy', ketQua, tiepTheo: i };
+      ketQua.push(r);
+      onLoXong?.(r, i);
+      i++;
+    } catch (e) {
+      if (dk.daHuy?.()) return { trangThai: 'huy', ketQua, tiepTheo: i };
+      if (dk.daTamDung() || laLoiHuy(e)) return { trangThai: 'tam_dung', ketQua, tiepTheo: i };
+      return { trangThai: 'loi', ketQua, tiepTheo: i, loi: e };
+    }
+  }
+  return { trangThai: 'xong', ketQua, tiepTheo: lo.length };
+}
+
+export type SoBuoc = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface NguCanhSangBuoc {
+  soChuDe: number;
+  tongCauMaTran: number;
+  maTranHopLe: boolean;
+  soCauDaSoan: number;
+}
+
+/** Có được bấm "Tiếp theo" từ bước này không; lyDo hiện cho thầy cô khi chưa được. */
+export function kiemTraSangBuoc(tu: SoBuoc, ctx: NguCanhSangBuoc): { ok: boolean; lyDo?: string } {
+  switch (tu) {
+    case 1:
+      return { ok: true };
+    case 2:
+      return ctx.soChuDe > 0 ? { ok: true } : { ok: false, lyDo: 'Cần có ít nhất 1 chủ đề (phân tích tài liệu hoặc bấm "Thêm chủ đề") trước khi lập ma trận.' };
+    case 3:
+      return ctx.tongCauMaTran > 0 ? { ok: true } : { ok: false, lyDo: 'Ma trận chưa có câu nào: hãy nhập số câu hoặc bấm tự phân bổ.' };
+    case 4:
+      return ctx.maTranHopLe && ctx.tongCauMaTran > 0 ? { ok: true } : { ok: false, lyDo: 'Ma trận còn lỗi: hãy quay lại Bước 3 sửa theo thông báo màu đỏ.' };
+    case 5:
+    case 6:
+      return ctx.soCauDaSoan > 0 ? { ok: true } : { ok: false, lyDo: 'Chưa có câu hỏi nào: hãy bấm "Tạo đề từ ma trận" ở Bước 5.' };
+    default:
+      return { ok: false, lyDo: 'Đây là bước cuối.' };
+  }
+}
+===== HẾT FILE: src/utils/wizardRun.ts =====
+
+===== FILE: src/components/WizardNavBar.tsx =====
+// Thanh điều hướng cố định cuối màn hình cho quy trình nhiều bước: Quay lại · Tạm dừng/Tiếp tục · Tiếp theo.
+import { ArrowLeft, ArrowRight, Info, Pause, Play } from 'lucide-react';
+
+export interface WizardTamDung {
+  /** Có tác vụ đang chạy (hoặc đang tạm dừng) để bấm hay không. */
+  kha: boolean;
+  dangChay: boolean;
+  daTamDung: boolean;
+  /** Dòng trạng thái, ví dụ "Đã tạm dừng ở lô 2/4 (8/21 câu)". */
+  trangThai?: string;
+  /** Giải thích khi nút bị tắt. */
+  lyDoTat?: string;
+  onTamDung: () => void;
+  onTiepTuc: () => void;
+}
+
+export interface WizardNavBarProps {
+  buoc: number;
+  tongBuoc: number;
+  tenBuocTruoc?: string;
+  tenBuocSau?: string;
+  onQuayLai: () => void;
+  onTiepTheo: () => void;
+  tiepTheoTat?: boolean;
+  /** Lý do chưa cho sang bước kế (hiện dưới thanh). */
+  lyDoChuaTiep?: string;
+  tamDung: WizardTamDung;
+}
+
+export function WizardNavBar({
+  buoc,
+  tongBuoc,
+  tenBuocTruoc,
+  tenBuocSau,
+  onQuayLai,
+  onTiepTheo,
+  tiepTheoTat,
+  lyDoChuaTiep,
+  tamDung,
+}: WizardNavBarProps) {
+  const dauTien = buoc <= 1;
+  const cuoiCung = buoc >= tongBuoc;
+  const tatTamDung = !tamDung.kha && !tamDung.daTamDung;
+  return (
+    <nav
+      aria-label="Điều hướng các bước"
+      data-testid="wizard-nav"
+      className="sticky bottom-0 z-30 -mx-1 mt-4 rounded-t-2xl border border-slate-200 bg-white/95 px-3 pt-2.5 shadow-[0_-6px_20px_rgba(15,23,42,0.08)] backdrop-blur sm:px-4"
+      style={{ paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}
+    >
+      {(tamDung.trangThai || lyDoChuaTiep) && (
+        <p
+          role="status"
+          data-testid="wizard-nav-status"
+          className="mb-2 flex items-start gap-1.5 text-xs text-slate-700"
+        >
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" aria-hidden="true" />
+          <span>{tamDung.trangThai || lyDoChuaTiep}</span>
+        </p>
+      )}
+      <div className="grid grid-cols-3 items-center gap-2">
+        <button
+          type="button"
+          onClick={onQuayLai}
+          disabled={dauTien}
+          data-testid="wizard-back"
+          aria-label={tenBuocTruoc ? `Quay lại: ${tenBuocTruoc}` : 'Quay lại bước trước'}
+          className="btn-secondary h-11 justify-center px-2 text-xs sm:text-sm cursor-pointer disabled:cursor-not-allowed"
+        >
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">Quay lại</span>
+        </button>
+
+        {tamDung.daTamDung ? (
+          <button
+            type="button"
+            onClick={tamDung.onTiepTuc}
+            data-testid="wizard-resume"
+            className="btn-primary h-11 justify-center px-2 text-xs sm:text-sm cursor-pointer"
+          >
+            <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Tiếp tục</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={tamDung.onTamDung}
+            disabled={tatTamDung}
+            data-testid="wizard-pause"
+            title={tatTamDung ? tamDung.lyDoTat || 'Chưa có tác vụ nào đang chạy để tạm dừng.' : 'Tạm dừng tác vụ đang chạy; kết quả đã có được giữ lại'}
+            className="btn-tint-blue h-11 justify-center px-2 text-xs sm:text-sm cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Pause className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Tạm dừng</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onTiepTheo}
+          disabled={cuoiCung || tiepTheoTat}
+          data-testid="wizard-next"
+          aria-label={tenBuocSau ? `Tiếp theo: ${tenBuocSau}` : 'Sang bước kế tiếp'}
+          className="btn-primary h-11 justify-center px-2 text-xs sm:text-sm cursor-pointer disabled:cursor-not-allowed"
+        >
+          <span className="truncate">{cuoiCung ? 'Hoàn tất' : 'Tiếp theo'}</span>
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </button>
+      </div>
+      <p className="mt-1.5 text-center text-[11px] text-slate-500">
+        Bước {buoc}/{tongBuoc}
+        {!cuoiCung && tenBuocSau ? ` · Kế tiếp: ${tenBuocSau}` : ''}
+      </p>
+    </nav>
+  );
+}
+===== HẾT FILE: src/components/WizardNavBar.tsx =====
+
+PHẦN 2. Sửa src/components/DocumentMatrixView.tsx (8 chỗ):
+
+(1) TÌM dòng: import { QuestionCard } from './QuestionCard.tsx';
+    CHÈN NGAY SAU (nếu đã làm 8A thì thêm tiếp sau các dòng của 8A):
+import { WizardNavBar } from './WizardNavBar.tsx';
+import { chayTheoLo, chiaKeHoachTheoLo, kiemTraSangBuoc } from '../utils/wizardRun.ts';
+
+(2) Trong khối import từ '../utils/matrixExam.ts', thêm một dòng (ví dụ ngay trên dòng THONG_BAO_AI_TRONG_SO_LOI,):
+  type KeHoachSinhCauHoi,
+
+(3) TÌM dòng: const analysisAbortRef = useRef<AbortController | null>(null);
+    CHÈN NGAY SAU dòng đó:
+<<<MÃ MỚI
+  // Tạm dừng / tiếp tục: phân tích tài liệu (Bước 1) và soạn đề theo lô (Bước 5)
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const buocTruocRef = useRef<StepNumber | null>(null);
+  const [analysisPaused, setAnalysisPaused] = useState(false);
+  const analysisPauseRef = useRef(false);
+  const genRunRef = useRef<{
+    batches: KeHoachSinhCauHoi[][];
+    next: number;
+    acc: CauHoi[];
+    mode: CheDoBamTaiLieu;
+    tongCau: number;
+  } | null>(null);
+  const genPauseRef = useRef(false);
+  const genAbortRef = useRef<AbortController | null>(null);
+  const [genPaused, setGenPaused] = useState(false);
+  const [genProgress, setGenProgress] = useState<{ lo: number; tongLo: number; cau: number; tongCau: number } | null>(null);
+>>>HẾT MÃ MỚI
+
+(4) TÌM hàm const handleCancelAnalyzeTopics = () => { ... }; (hiện chỉ có dòng analysisAbortRef.current?.abort();). THAY TOÀN BỘ hàm đó bằng hai hàm sau:
+<<<MÃ MỚI
+  const handleCancelAnalyzeTopics = () => {
+    analysisPauseRef.current = false;
+    setAnalysisPaused(false);
+    analysisAbortRef.current?.abort();
+  };
+
+  /** Tạm dừng phân tích: dừng gửi, giữ các phần đã xong (đã lưu bộ nhớ đệm) để tiếp tục sau. */
+  const handlePauseAnalyzeTopics = () => {
+    analysisPauseRef.current = true;
+    setAnalysisPaused(true);
+    analysisAbortRef.current?.abort();
+  };
+>>>HẾT MÃ MỚI
+
+(5) TRONG hàm handleAnalyzeTopics, TÌM đoạn ba dòng:
+    analysisAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    analysisAbortRef.current = ctrl;
+    CHÈN NGAY TRƯỚC đoạn đó hai dòng:
+    analysisPauseRef.current = false;
+    setAnalysisPaused(false);
+
+(6) TÌM hàm const handleGenerateQuestionsFromMatrix = async (...) => { ... } (từ dòng khai báo đến hết hàm, ngay trước const handleRegenerateSingleStrict). XÓA toàn bộ hàm cũ đó và THAY bằng khối sau (có cả ba hàm mới handlePauseGenerate, handleResumeGenerate, handleDiscardPausedGenerate):
+<<<MÃ MỚI
+  /** Soạn đề theo từng lô nhỏ (≤ 6 câu). Bấm Tạm dừng thì giữ các câu đã soạn; Tiếp tục chạy phần còn lại. */
+  const handleGenerateQuestionsFromMatrix = async (overrideMode?: CheDoBamTaiLieu, tiepTuc = false) => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (!tiepTuc || !genRunRef.current) {
+      const activeMode = overrideMode || cheDoBamTaiLieu;
+      const plan = taoKeHoachSinhTuMaTran(syncedMatrixRows, topics, soMucDo);
+      if (plan.length === 0) {
+        setErrorMsg('Ma trận chưa có câu hỏi nào. Vui lòng nhập số câu ở Bước 3.');
+        return;
+      }
+      genRunRef.current = {
+        batches: chiaKeHoachTheoLo(plan, 6),
+        next: 0,
+        acc: [],
+        mode: activeMode,
+        tongCau: plan.reduce((t, x) => t + x.soCau, 0),
+      };
+    }
+    const run = genRunRef.current;
+    if (!run) return;
+
+    genPauseRef.current = false;
+    setGenPaused(false);
+    genAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    genAbortRef.current = ctrl;
+    setIsGeneratingQuestions(true);
+    setGenProgress({ lo: run.next, tongLo: run.batches.length, cau: run.acc.length, tongCau: run.tongCau });
+
+    const ketQua = await chayTheoLo(
+      run.batches,
+      run.next,
+      async (lo) => {
+        const res = await fetch('/api/doc-generate-questions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mon: monHienTai,
+            lop: lopHienTai,
+            selectedLessonIds,
+            sources,
+            vanBanThem,
+            yeuCauThem,
+            topics,
+            plan: lo,
+            cheDoBamTaiLieu: run.mode,
+            tuDongGanHinh,
+            mauTuyChinh: customRecords,
+          }),
+          signal: ctrl.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || 'Không thể soạn đề từ tài liệu và ma trận.');
+        if (!Array.isArray(data?.questions) || data.questions.length === 0) {
+          throw new Error('Gemini chưa trả về danh sách câu hỏi.');
+        }
+        return data.questions as CauHoi[];
+      },
+      { daTamDung: () => genPauseRef.current },
+      (qs, i) => {
+        const daCo = new Set(run.acc.map((q) => q.id));
+        for (const q of qs) run.acc.push(daCo.has(q.id) ? { ...q, id: `${q.id}_l${i + 1}` } : q);
+        run.next = i + 1;
+        setGenProgress({ lo: run.next, tongLo: run.batches.length, cau: run.acc.length, tongCau: run.tongCau });
+        // Hiện ngay các câu đã soạn để thầy cô xem trong lúc các lô sau còn chạy.
+        if (run.next < run.batches.length) onApplyQuestions([...run.acc]);
+      },
+    );
+    run.next = ketQua.tiepTheo;
+
+    if (genAbortRef.current === ctrl) genAbortRef.current = null;
+    setIsGeneratingQuestions(false);
+
+    if (ketQua.trangThai === 'xong') {
+      onApplyQuestions([...run.acc], { triggerBackgroundVerify: true });
+      setInfoMsg(
+        `Đã soạn xong ${run.acc.length} câu hỏi mới (gắn mã ô ma trận & nguồn tài liệu) và đồng bộ sang Kiểm định / Trộn đề.`,
+      );
+      genRunRef.current = null;
+      setGenProgress(null);
+    } else if (ketQua.trangThai === 'tam_dung') {
+      if (run.acc.length > 0) onApplyQuestions([...run.acc]);
+      setGenPaused(true);
+    } else if (ketQua.trangThai === 'huy') {
+      genRunRef.current = null;
+      setGenProgress(null);
+    } else {
+      // Lỗi (429, mạng…): giữ các lô đã xong, cho thầy cô bấm Tiếp tục để thử lại đúng lô lỗi.
+      if (run.acc.length > 0) onApplyQuestions([...run.acc]);
+      setGenPaused(true);
+      setErrorMsg(
+        `${formatGeminiErrorResponse(ketQua.loi, 'Lỗi khi soạn câu hỏi từ ma trận.').message} Đã giữ ${run.acc.length}/${run.tongCau} câu; bấm "Tiếp tục" để soạn phần còn lại.`,
+      );
+    }
+  };
+
+  const handlePauseGenerate = () => {
+    genPauseRef.current = true;
+    genAbortRef.current?.abort();
+  };
+
+  const handleResumeGenerate = () => void handleGenerateQuestionsFromMatrix(undefined, true);
+
+  const handleDiscardPausedGenerate = () => {
+    genRunRef.current = null;
+    setGenPaused(false);
+    setGenProgress(null);
+  };
+>>>HẾT MÃ MỚI
+
+(7) TÌM dòng bắt đầu phần giao diện của component: return (  (ngay trước thẻ <div className="space-y-5" data-testid="document-matrix-view">). CHÈN NGAY TRƯỚC dòng return đó:
+<<<MÃ MỚI
+  useEffect(() => {
+    if (buocTruocRef.current !== null && buocTruocRef.current !== currentStep) {
+      rootRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+    buocTruocRef.current = currentStep;
+  }, [currentStep]);
+
+  // ---- Thanh điều hướng: Quay lại / Tạm dừng / Tiếp theo ----
+  const kiemTraBuocTiep = kiemTraSangBuoc(currentStep, {
+    soChuDe: topics.length,
+    tongCauMaTran: validationResult.tongCauMaTran,
+    maTranHopLe: matrixValidationErrors.length === 0 && validationResult.hopLe,
+    soCauDaSoan: questions.length,
+  });
+  const tenBuoc = (n: number) => STEPS.find((x) => x.step === n)?.shortTitle.replace(/^\d+\.\s*/, '');
+  const dangChayBatKy = isAnalyzingTopics || isGeneratingQuestions;
+  const daTamDungBatKy = !dangChayBatKy && (analysisPaused || genPaused);
+  const trangThaiNav = (() => {
+    if (isAnalyzingTopics) return analysisProgress?.statusText || 'Đang phân tích tài liệu…';
+    if (isGeneratingQuestions && genProgress) {
+      return `Đang soạn đề: lô ${Math.min(genProgress.lo + 1, genProgress.tongLo)}/${genProgress.tongLo} · đã có ${genProgress.cau}/${genProgress.tongCau} câu.`;
+    }
+    if (analysisPaused) {
+      return `Đã tạm dừng phân tích${analysisProgress ? `: xong ${analysisProgress.completedParts}/${analysisProgress.totalParts} phần` : ''}. Các phần đã xong được giữ lại; bấm Tiếp tục để làm phần còn lại.`;
+    }
+    if (genPaused && genProgress) {
+      return `Đã tạm dừng: đã soạn ${genProgress.cau}/${genProgress.tongCau} câu (lô ${genProgress.lo}/${genProgress.tongLo}). Bấm Tiếp tục để soạn phần còn lại.`;
+    }
+    return !kiemTraBuocTiep.ok && currentStep < 7 ? kiemTraBuocTiep.lyDo : undefined;
+  })();
+  const handleNavTamDung = () => {
+    if (isAnalyzingTopics) handlePauseAnalyzeTopics();
+    else if (isGeneratingQuestions) handlePauseGenerate();
+  };
+  const handleNavTiepTuc = () => {
+    if (analysisPaused) void handleAnalyzeTopics(false);
+    else if (genPaused) handleResumeGenerate();
+  };
+  const handleNavTiepTheo = () => {
+    if (!kiemTraBuocTiep.ok || currentStep >= 7) return;
+    if (currentStep === 2 && validationResult.tongCauMaTran === 0 && topics.length > 0) runAllocateMatrix();
+    setCurrentStep((currentStep + 1) as StepNumber);
+  };
+>>>HẾT MÃ MỚI
+
+(8) Hai thay đổi ở phần giao diện:
+  a. Thẻ gốc <div className="space-y-5" data-testid="document-matrix-view"> đổi thành:
+    <div className="space-y-5" data-testid="document-matrix-view" ref={rootRef}>
+  b. Ngay trước dòng </div> cuối cùng của component (dòng ngay trước ");" "}" kết thúc hàm), chèn:
+<<<MÃ MỚI
+      <WizardNavBar
+        buoc={currentStep}
+        tongBuoc={STEPS.length}
+        tenBuocTruoc={tenBuoc(currentStep - 1)}
+        tenBuocSau={tenBuoc(currentStep + 1)}
+        onQuayLai={() => currentStep > 1 && setCurrentStep((currentStep - 1) as StepNumber)}
+        onTiepTheo={handleNavTiepTheo}
+        tiepTheoTat={!kiemTraBuocTiep.ok}
+        lyDoChuaTiep={!kiemTraBuocTiep.ok && currentStep < 7 ? kiemTraBuocTiep.lyDo : undefined}
+        tamDung={{
+          kha: dangChayBatKy,
+          dangChay: dangChayBatKy,
+          daTamDung: daTamDungBatKy,
+          trangThai: trangThaiNav,
+          lyDoTat: 'Chưa có tác vụ nào đang chạy (phân tích tài liệu hoặc soạn đề) để tạm dừng.',
+          onTamDung: handleNavTamDung,
+          onTiepTuc: handleNavTiepTuc,
+        }}
+      />
+>>>HẾT MÃ MỚI
+
+----------------------------------------------------------------------------------------------------
+KIỂM TRA KẾT THÚC
+----------------------------------------------------------------------------------------------------
+Chạy: npx tsc --noEmit (phải sạch) và npm run build (thành công). Rồi thử:
+1. Tab "Theo tài liệu & ma trận": cuối màn hình có thanh Quay lại / Tạm dừng / Tiếp theo. Ở Bước 1, nút Quay lại tắt.
+2. Chưa có chủ đề: nút Tiếp theo ở Bước 2 tắt và thanh nêu lý do. Có chủ đề thì bật.
+3. Bấm Quay lại / Tiếp theo: chuyển đúng bước, trang cuộn lên đầu phần bước.
+4. Bước 5 soạn đề: bấm Tạm dừng: các câu đã soạn được giữ, thanh báo "Đã tạm dừng … bấm Tiếp tục". Bấm Tiếp tục: soạn nốt các lô còn lại, không trùng id.
+5. Bước 1 phân tích tài liệu: Tạm dừng rồi Tiếp tục: không hiện lỗi đỏ, các phần đã xong không bị làm lại.
+6. Bước 7: nút Tiếp theo đổi thành "Hoàn tất".
+Báo lại "8B xong". (Bộ kiểm thử trong gói zip: wizardRun.test.ts 6 test; e2e/flow13.mjs chạy trình duyệt.)

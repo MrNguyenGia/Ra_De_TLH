@@ -18,6 +18,11 @@ import {
   taoFigureTuHinh,
 } from './questionSchema.ts';
 import { phanTichDungSai, chuanHoaDapAnTracNghiem } from './questionVerification.ts';
+import {
+  apDungBienThe,
+  makeVariants,
+  type ParamInstance,
+} from './paramVariants.ts';
 
 export const TEN_PHAN_DE_THI: Record<DangCauHoi, string> = {
   nhieu_lua_chon: 'Phần I. Trắc nghiệm nhiều lựa chọn',
@@ -179,6 +184,7 @@ export function taoCauHinhTronDeMacDinh(questions: CauHoi[] = []): CauHinhTronDe
     giuTheoMucDo: false,
     giuNhomChungHinh: true,
     cauGhimIds: [],
+    dungBienTheSoLieu: false,
   };
 }
 
@@ -430,11 +436,15 @@ export function tronPhuongAnCauHoi(
     tronYDungSai: boolean;
     targetLetter?: 'A' | 'B' | 'C' | 'D';
   },
-): { phuongAn: string[]; dapAn: string } {
+): { phuongAn: string[]; dapAn: string; saiLam?: Record<string, string> } {
   if (cauHoi.dang === 'nhieu_lua_chon') {
     const opts = cauHoi.phuongAn.slice(0, 4);
     if (!options.tronPhuongAn || opts.length < 2) {
-      return { phuongAn: [...opts], dapAn: chuanHoaDapAnTracNghiem(cauHoi.dapAn) || cauHoi.dapAn };
+      return {
+        phuongAn: [...opts],
+        dapAn: chuanHoaDapAnTracNghiem(cauHoi.dapAn) || cauHoi.dapAn,
+        ...(cauHoi.saiLam ? { saiLam: { ...cauHoi.saiLam } } : {}),
+      };
     }
 
     const letters: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
@@ -442,7 +452,17 @@ export function tronPhuongAnCauHoi(
     const tagged = opts.map((text, idx) => ({
       cleanText: xoaTienToPhuongAn(text),
       isCorrect: letters[idx] === currentAnswerLetter,
+      saiLamText: cauHoi.saiLam?.[String(idx)],
     }));
+
+    const buildSaiLamMap = (items: typeof tagged): Record<string, string> | undefined => {
+      if (!cauHoi.saiLam) return undefined;
+      const out: Record<string, string> = {};
+      items.forEach((item, idx) => {
+        if (item.saiLamText) out[String(idx)] = item.saiLamText;
+      });
+      return Object.keys(out).length > 0 ? out : undefined;
+    };
 
     const correctItem = tagged.find((t) => t.isCorrect);
     if (options.targetLetter && correctItem && opts.length === 4) {
@@ -452,27 +472,33 @@ export function tronPhuongAnCauHoi(
           tagged.filter((t) => !t.isCorrect),
           rng,
         );
-        const arranged: string[] = [];
+        const arrangedItems: typeof tagged = [];
         let dPtr = 0;
         for (let i = 0; i < 4; i++) {
           if (i === targetIdx) {
-            arranged.push(correctItem.cleanText);
+            arrangedItems.push(correctItem);
           } else {
-            arranged.push(distractors[dPtr++]?.cleanText ?? '');
+            const d = distractors[dPtr++];
+            if (d) arrangedItems.push(d);
+            else arrangedItems.push({ cleanText: '', isCorrect: false, saiLamText: undefined });
           }
         }
+        const remapped = buildSaiLamMap(arrangedItems);
         return {
-          phuongAn: arranged,
+          phuongAn: arrangedItems.map((it) => it.cleanText),
           dapAn: letters[targetIdx],
+          ...(remapped ? { saiLam: remapped } : {}),
         };
       }
     }
 
     const shuffled = tronMangCoHatGiong(tagged, rng);
     const newAnswerIdx = shuffled.findIndex((item) => item.isCorrect);
+    const remapped = buildSaiLamMap(shuffled);
     return {
       phuongAn: shuffled.map((item) => item.cleanText),
       dapAn: newAnswerIdx >= 0 ? letters[newAnswerIdx] : currentAnswerLetter,
+      ...(remapped ? { saiLam: remapped } : {}),
     };
   }
 
@@ -530,7 +556,7 @@ export function canBangDapAnTracNghiem(
     if (q.dang !== 'nhieu_lua_chon') return q;
     const targetLetter = schedule[mcPtr++];
     const optRng = taoBoSinhSoNgauNhien(`${seed}::q::${q.id}::${mcPtr}`);
-    const { phuongAn, dapAn } = tronPhuongAnCauHoi(q, optRng, {
+    const { phuongAn, dapAn, saiLam } = tronPhuongAnCauHoi(q, optRng, {
       tronPhuongAn: true,
       tronYDungSai: false,
       targetLetter,
@@ -539,6 +565,7 @@ export function canBangDapAnTracNghiem(
       ...q,
       phuongAn,
       dapAn,
+      ...(saiLam ? { saiLam } : {}),
     };
   });
 }
@@ -731,10 +758,32 @@ export function tronBoDeThi(
     ? Math.floor(config.maDeBatDau)
     : 101;
   const seedBase = config.hatGiong.trim();
+  const maDeList = Array.from({ length: config.soMaDe }, (_, i) =>
+    String(startCode + i),
+  );
+  const variantsByQuestionId = new Map<
+    string,
+    Record<string, ParamInstance> | null
+  >();
+  if (config.dungBienTheSoLieu) {
+    for (const q of questions) {
+      if (q.paramTemplate) {
+        variantsByQuestionId.set(
+          q.id,
+          makeVariants(q.paramTemplate, {
+            seedBase,
+            questionId: q.id,
+            maDeList,
+          }),
+        );
+      }
+    }
+  }
+
   const variants: MaDeDaTron[] = [];
 
   for (let vIdx = 0; vIdx < config.soMaDe; vIdx++) {
-    const maDe = String(startCode + vIdx);
+    const maDe = maDeList[vIdx];
     const rng = taoBoSinhSoNgauNhien(`${seedBase}::variant::${maDe}`);
     const phanList: PhanDeDaTron[] = [];
     const tatCaCauHoi: CauHoiTrongMaDe[] = [];
@@ -763,40 +812,70 @@ export function tronBoDeThi(
           : [];
 
       const cauHoiDaTron: CauHoiTrongMaDe[] = orderedQuestions.map((q, idx) => {
+        // Keep shared-figure group key anchored on the original question
+        const hinhKey = layKhoaNhomHinh(q.hinh);
+
+        let effectiveQ: CauHoi = q;
+        let daThamSoHoa = false;
+        let chuaThamSoHoa = Boolean(!q.paramTemplate && q.chuaThamSoHoa);
+        let paramSignature: string | undefined;
+
+        if (config.dungBienTheSoLieu && q.paramTemplate) {
+          const variantMap = variantsByQuestionId.get(q.id);
+          const inst = variantMap ? variantMap[maDe] : null;
+          if (inst) {
+            effectiveQ = apDungBienThe(q, inst);
+            daThamSoHoa = true;
+            chuaThamSoHoa = false;
+            paramSignature = inst.signature;
+          } else {
+            chuaThamSoHoa = true;
+          }
+        }
+
         const optionRng = taoBoSinhSoNgauNhien(
           `${seedBase}::variant::${maDe}::q::${q.id}`,
         );
-        const { phuongAn, dapAn } = tronPhuongAnCauHoi(q, optionRng, {
+        const { phuongAn, dapAn, saiLam } = tronPhuongAnCauHoi(effectiveQ, optionRng, {
           tronPhuongAn: config.tronPhuongAn,
           tronYDungSai: config.tronYDungSai,
           targetLetter: balancedMcTargets[idx],
         });
-        const hinhKey = layKhoaNhomHinh(q.hinh);
-        const clonedHinh: HinhCauHoi | null = q.hinh
+        const clonedHinh: HinhCauHoi | null = effectiveQ.hinh
           ? {
-              ...q.hinh,
-              placement: q.hinh.placement ?? q.figure?.placement,
-              thongSo: { ...q.hinh.thongSo },
+              ...effectiveQ.hinh,
+              placement: effectiveQ.hinh.placement ?? effectiveQ.figure?.placement,
+              thongSo: { ...effectiveQ.hinh.thongSo },
             }
           : null;
+        const clonedFigure = effectiveQ.figure
+          ? {
+              ...effectiveQ.figure,
+              params: { ...effectiveQ.figure.params },
+            }
+          : taoFigureTuHinh(clonedHinh);
         const item: CauHoiTrongMaDe = {
           thuTu: globalCounter++,
           thuTuTrongPhan: idx + 1,
           cauHoiGocId: q.id,
-          dang: q.dang,
-          mucDo: q.mucDo,
-          noiDung: q.noiDung,
+          dang: effectiveQ.dang,
+          mucDo: effectiveQ.mucDo,
+          noiDung: effectiveQ.noiDung,
           phuongAn,
           dapAn,
-          loiGiai: q.loiGiai,
+          loiGiai: effectiveQ.loiGiai,
           hinh: clonedHinh,
-          figure: taoFigureTuHinh(clonedHinh),
+          figure: clonedFigure,
           lessonId: q.lessonId,
           lessonTitle: q.lessonTitle,
           source: q.source,
           diemToiDa: diemMoiCau,
           duocGhim: pinnedSet.has(q.id),
           nhomHinhKey: hinhKey && (figCounts.get(hinhKey) || 0) > 1 ? hinhKey : null,
+          ...(daThamSoHoa ? { daThamSoHoa: true } : {}),
+          ...(chuaThamSoHoa ? { chuaThamSoHoa: true } : {}),
+          ...(paramSignature ? { paramSignature } : {}),
+          ...(saiLam ? { saiLam } : {}),
         };
         tatCaCauHoi.push(item);
         return item;

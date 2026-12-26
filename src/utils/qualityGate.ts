@@ -777,6 +777,15 @@ export function danhGiaChatLuongMotCau(
   if (cauHoi.ngoaiTaiLieu) {
     canhBao.push('Có kiến thức ngoài tài liệu gốc (cờ vàng).');
   }
+  if (cauHoi.dapAnAI && cauHoi.dapAn.trim() === cauHoi.dapAnAI.giaTri && !cauHoi.dapAnAI.duyet) {
+    canhBao.push('Đáp án do AI đề xuất, thầy cô chưa duyệt.');
+  }
+  if (!cauHoi.paramTemplate && cauHoi.chuaThamSoHoa) {
+    const detail = cauHoi.paramTemplateErrors?.length
+      ? `: ${cauHoi.paramTemplateErrors.join('; ')}`
+      : '';
+    canhBao.push(`Chưa tham số hóa${detail}`);
+  }
 
   const prevAutoFix = cauHoi.chatLuong?.soLanSuaTuDong;
   const prevReplaced = cauHoi.chatLuong?.daThayMoi;

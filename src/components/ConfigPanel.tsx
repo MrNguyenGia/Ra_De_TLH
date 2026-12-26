@@ -1,4 +1,4 @@
-import { Loader2, Minus, Plus, Sparkles } from 'lucide-react';
+import { Minus, Plus } from 'lucide-react';
 import {
   CHU_DE_GOI_Y,
   DANH_SACH_LOP,
@@ -23,25 +23,24 @@ import {
   loadSavedPhysicsLessons,
   PhysicsCatalogSelector,
 } from './PhysicsCatalogSelector.tsx';
+import { CollapsibleSection } from './ui/SidebarAccordion.tsx';
 
 interface ConfigPanelProps {
   config: CauHinhTaoDe;
-  isGenerating: boolean;
+  isGenerating?: boolean;
   onChange: (next: CauHinhTaoDe) => void;
-  onGenerate: () => void;
+  onGenerate?: () => void;
 }
 
 const SUBJECT_ACTIVE_CLASS: Record<MonHoc, string> = {
-  Toán: 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25',
-  'Vật lí': 'bg-gradient-to-r from-cyan-600 to-teal-600 text-white shadow-sm shadow-teal-600/25',
-  'Hóa học': 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm shadow-emerald-600/25',
+  Toán: 'bg-brand text-white shadow-xs',
+  'Vật lí': 'bg-cyan-700 text-white shadow-xs',
+  'Hóa học': 'bg-ok text-white shadow-xs',
 };
 
 export function ConfigPanel({
   config,
-  isGenerating,
   onChange,
-  onGenerate,
 }: ConfigPanelProps) {
   const showPhysicsCatalog = isPhysicsCatalogGrade(config.mon, config.lop);
   const goiYChuDe = CHU_DE_GOI_Y[config.mon]?.[config.lop] ?? [];
@@ -111,33 +110,41 @@ export function ConfigPanel({
   };
 
   return (
-    <aside className="surface-card p-5 space-y-4">
-      <div className="pb-3 border-b border-slate-100">
-        <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">
+    <aside className="surface-card p-4 sm:p-5 space-y-3">
+      <div className="pb-2.5 border-b border-slate-100">
+        <h2 className="text-base font-bold tracking-tight text-ink">
           Cấu hình bộ câu hỏi
         </h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Chọn môn, lớp, chủ đề và số lượng câu theo cấu trúc 4 dạng.
+        <p className="text-xs text-ink-2 mt-0.5">
+          Bấm mũi tên để thu gọn hoặc mở từng nhóm tùy chọn.
         </p>
       </div>
 
+      <CollapsibleSection
+        title="Môn, lớp & chủ đề"
+        summary={`${config.mon} · ${config.lop}`}
+        defaultOpen
+        testId="config-section-subject"
+      >
       {/* Subject */}
       <div className="space-y-1.5">
         <span className="block text-xs font-semibold text-slate-700">
           Môn học
         </span>
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100/90 p-1">
-          {DANH_SACH_MON.map((mon) => {
+        <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-100 p-1">
+          {DANH_SACH_MON.map((mon, idx) => {
             const active = config.mon === mon;
             return (
               <button
                 key={mon}
+                id={idx === 0 ? 'config-first-subject-btn' : undefined}
                 type="button"
+                aria-pressed={active}
                 onClick={() => handleSubjectChange(mon)}
-                className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-11 sm:min-h-9 rounded-lg px-3 py-2 text-sm font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 ${
                   active
                     ? SUBJECT_ACTIVE_CLASS[mon]
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    : 'text-ink-2 hover:text-ink hover:bg-white'
                 }`}
               >
                 {mon}
@@ -220,38 +227,35 @@ export function ConfigPanel({
           )}
         </div>
       )}
+      </CollapsibleSection>
 
       {/* Question Counts by 4 types */}
-      <div className="space-y-2.5 pt-3 border-t border-slate-100">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-700">
-            Số câu theo 4 dạng
-          </span>
-          <span className="text-xs font-bold text-blue-700 tabular-nums">
-            Tổng: {totalCount} câu
-          </span>
-        </div>
-
+      <CollapsibleSection
+        title="Số câu theo 4 dạng"
+        summary={`Tổng: ${totalCount} câu`}
+        defaultOpen
+        testId="config-section-counts"
+      >
         <div className="space-y-1.5 rounded-xl bg-slate-50/90 p-2">
           {DANH_SACH_DANG_CAU_HO.map((dang) => {
             const count = config.soCauTheoDang[dang] || 0;
             return (
               <div
                 key={dang}
-                className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 border border-slate-200/70"
+                className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 border border-slate-200/70"
               >
                 <label
                   htmlFor={`count-${dang}`}
-                  className="text-sm font-medium text-slate-800"
+                  className="text-xs sm:text-sm font-medium text-slate-800 whitespace-nowrap"
                 >
                   {NHAN_DANG_CAU_HO[dang]}
                 </label>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     aria-label={`Giảm số câu ${NHAN_DANG_CAU_HO[dang]}`}
                     onClick={() => updateCount(dang, -1)}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 transition-colors cursor-pointer"
+                    className="flex h-11 w-11 sm:h-7 sm:w-7 items-center justify-center rounded-lg border border-line bg-slate-50 text-ink-2 hover:border-brand hover:bg-brand-soft hover:text-brand transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                   >
                     <Minus className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -264,13 +268,13 @@ export function ConfigPanel({
                     onChange={(e) =>
                       updateCount(dang, Number(e.target.value) || 0, true)
                     }
-                    className="w-11 rounded-lg border border-slate-200 bg-white py-1 text-center text-sm font-mono font-semibold tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="w-10 sm:w-9 rounded-lg border border-line-strong bg-white py-1 text-center text-sm font-mono font-semibold tabular-nums text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
                   />
                   <button
                     type="button"
                     aria-label={`Tăng số câu ${NHAN_DANG_CAU_HO[dang]}`}
                     onClick={() => updateCount(dang, 1)}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 transition-colors cursor-pointer"
+                    className="flex h-11 w-11 sm:h-7 sm:w-7 items-center justify-center rounded-lg border border-line bg-slate-50 text-ink-2 hover:border-brand hover:bg-brand-soft hover:text-brand transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                   >
                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -279,13 +283,15 @@ export function ConfigPanel({
             );
           })}
         </div>
-      </div>
+      </CollapsibleSection>
 
       {/* Difficulty Levels */}
-      <div className="space-y-2 pt-3 border-t border-slate-100">
-        <span className="block text-xs font-semibold text-slate-700">
-          Mức độ nhận thức
-        </span>
+      <CollapsibleSection
+        title="Mức độ & hình vẽ"
+        summary={`${config.mucDoDuocChon.length}/4 mức`}
+        defaultOpen
+        testId="config-section-levels"
+      >
         <div className="grid grid-cols-2 gap-2">
           {DANH_SACH_MUC_DO.map((mucDo) => {
             const checked = config.mucDoDuocChon.includes(mucDo);
@@ -309,10 +315,9 @@ export function ConfigPanel({
             );
           })}
         </div>
-      </div>
 
       {/* Auto-attach diagram */}
-      <label className="flex items-start gap-2.5 pt-3 border-t border-slate-100 cursor-pointer">
+      <label className="flex items-start gap-2.5 pt-2.5 border-t border-slate-100 cursor-pointer">
         <input
           type="checkbox"
           checked={config.tuDongGanHinh}
@@ -325,26 +330,7 @@ export function ConfigPanel({
           Tự động gắn hình minh họa phù hợp từ <strong className="text-slate-900">Kho mẫu hình</strong> (kèm thông số và mã TikZ)
         </span>
       </label>
-
-      {/* Primary Generate CTA */}
-      <button
-        type="button"
-        disabled={isGenerating}
-        onClick={onGenerate}
-        className="btn-primary w-full px-4 py-3 text-sm cursor-pointer"
-      >
-        {isGenerating ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            Đang tạo {totalCount} câu hỏi...
-          </>
-        ) : (
-          <>
-            <Sparkles className="w-4 h-4" aria-hidden="true" />
-            Tạo câu hỏi bằng Gemini
-          </>
-        )}
-      </button>
+      </CollapsibleSection>
     </aside>
   );
 }

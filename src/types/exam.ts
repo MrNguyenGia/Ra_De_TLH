@@ -1,3 +1,5 @@
+import type { ParametricTemplate } from '../utils/paramVariants.ts';
+
 export type MonHoc = 'Toán' | 'Vật lí' | 'Hóa học';
 
 export type LopHoc =
@@ -111,6 +113,23 @@ export interface KetQuaCongChatLuong {
   };
 }
 
+export type MucTinCayDapAnAI = 'cao' | 'trung_binh' | 'thap';
+
+/** Đáp án do AI đề xuất cho câu đề nhập thiếu đáp án (Bước 9). Nếu dapAn hiện tại khác giaTri thì thầy cô đã sửa. */
+export interface DapAnDoAIDeXuat {
+  /** Giá trị AI đề xuất (hoặc giá trị thầy cô chọn giữa hai ứng viên). */
+  giaTri: string;
+  mucTinCay: MucTinCayDapAnAI;
+  /** Số lượt AI đã giải độc lập. */
+  soLuotGiai: 1 | 2;
+  /** true: hai lượt khớp; false: lệch (thầy cô đã chọn); null: chỉ một lượt hoặc không đối chiếu được. */
+  khop: boolean | null;
+  ghiChu?: string;
+  /** Thầy cô đã duyệt hoặc tự chọn. */
+  duyet: boolean;
+  thoiGian: string;
+}
+
 export interface CauHoi {
   id: string;
   dang: DangCauHoi;
@@ -149,6 +168,12 @@ export interface CauHoi {
   figure_note?: string;
   needsReview?: boolean;
   cols?: 1 | 2 | 4;
+  /** Có khi đáp án do AI đề xuất (Bước 9). */
+  dapAnAI?: DapAnDoAIDeXuat | null;
+  saiLam?: Record<string, string>;
+  paramTemplate?: ParametricTemplate;
+  chuaThamSoHoa?: boolean;
+  paramTemplateErrors?: string[];
 }
 
 export interface CauHinhTaoDe {
@@ -228,6 +253,7 @@ export interface CauHinhTronDe {
   giuTheoMucDo: boolean;
   giuNhomChungHinh: boolean;
   cauGhimIds: string[];
+  dungBienTheSoLieu?: boolean;
 }
 
 export interface CauHoiTrongMaDe {
@@ -249,6 +275,10 @@ export interface CauHoiTrongMaDe {
   lessonTitle?: string;
   source?: string;
   cols?: 1 | 2 | 4;
+  daThamSoHoa?: boolean;
+  chuaThamSoHoa?: boolean;
+  paramSignature?: string;
+  saiLam?: Record<string, string>;
 }
 
 export interface PhanDeDaTron {

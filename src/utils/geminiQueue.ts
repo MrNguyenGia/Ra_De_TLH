@@ -228,6 +228,15 @@ export function formatGeminiErrorResponse(
   };
 }
 
+export interface GeminiQueueStatus {
+  maxPerMinute: number;
+  dungTrongPhutNay: number;
+  choDuKienMs: number;
+  dangChay: number;
+  dangCho: number;
+  dayExhausted: boolean;
+}
+
 export class GeminiQueue {
   maxPerMinute: number;
   maxRetries: number;
@@ -237,6 +246,8 @@ export class GeminiQueue {
   tail: Promise<unknown>;
   dayExhausted: boolean;
   callCount: number;
+  private _activeCount: number;
+  private _waitingCount: number;
   private readonly _now: () => number;
   private readonly _sleep: (ms: number) => Promise<void>;
 
@@ -256,8 +267,28 @@ export class GeminiQueue {
     this.tail = Promise.resolve();
     this.dayExhausted = false;
     this.callCount = 0;
+    this._activeCount = 0;
+    this._waitingCount = 0;
     this._now = now ?? (() => Date.now());
     this._sleep = sleep ?? defaultSleep;
+  }
+
+  getStatus(): GeminiQueueStatus {
+    const now = this._now();
+    this.timestamps = this.timestamps.filter((t) => t > now - 60_000);
+    const used = this.timestamps.length;
+    const waitMs =
+      used >= this.maxPerMinute && this.timestamps.length > 0
+        ? Math.max(0, this.timestamps[0] + 60_000 - now + 500)
+        : 0;
+    return {
+      maxPerMinute: this.maxPerMinute,
+      dungTrongPhutNay: used,
+      choDuKienMs: waitMs,
+      dangChay: this._activeCount,
+      dangCho: this._waitingCount,
+      dayExhausted: this.dayExhausted,
+    };
   }
 
   private async _pace(signal?: AbortSignal): Promise<void> {
@@ -275,12 +306,15 @@ export class GeminiQueue {
     }
   }
 
-  run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /** maxTransientRetries: số lần thử lại khi Gemini quá tải/Timeout (mặc định tối đa 2). Đặt 0 cho yêu cầu nặng (ảnh) để không chồng nhiều lần chờ. */
+  run<T>(fn: () => Promise<T>, signal?: AbortSignal, opts: { maxTransientRetries?: number } = {}): Promise<T> {
+    this._waitingCount++;
     const task = this.tail.then(async () => {
+      this._waitingCount = Math.max(0, this._waitingCount - 1);
       if (this.dayExhausted) {
         throw new DailyQuotaError('Đã hết hạn mức trong ngày');
       }
-      const maxTransientRetries = Math.min(this.maxRetries, 2);
+      const maxTransientRetries = Math.max(0, Math.min(this.maxRetries, opts.maxTransientRetries ?? 2));
       let quotaAttempt = 0;
       let transientAttempt = 0;
 
@@ -288,6 +322,7 @@ export class GeminiQueue {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         await this._pace(signal);
         this.callCount++;
+        this._activeCount++;
         try {
           return await fn();
         } catch (err) {
@@ -314,6 +349,8 @@ export class GeminiQueue {
             continue;
           }
           throw err;
+        } finally {
+          this._activeCount = Math.max(0, this._activeCount - 1);
         }
       }
     });

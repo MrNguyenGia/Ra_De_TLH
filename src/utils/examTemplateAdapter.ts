@@ -185,7 +185,643 @@ export function saveExamStylePrefs(prefs: ExamExportStylePrefs): void {
   }
 }
 
-const MATH_SEGMENT_RE = /(\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g;
+export const MATH_SEGMENT_RE =
+  /(\$\$[\s\S]*?\$\$|(?<!\\)\$(?:\\.|[^$\\])+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g;
+
+const VIETNAMESE_DIACRITIC_RE =
+  /[ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠàáâãèéêìíòóôõùúăđĩũơƯĂẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴÝỶỸưăạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵýỷỹ]/;
+
+const LATEX_ENV_GUARD_RE =
+  /\\begin\{(?:tikzpicture|circuitikz|axis|tabular|array|align\*?|aligned|equation\*?|gather\*?|cases|matrix|pmatrix|bmatrix|vmatrix|verbatim)\}/;
+
+const PROSE_LATEX_CMD_RE =
+  /\\(?:textbf|textit|textnormal|textrm|textsf|texttt|emph|newline|linebreak|par|noindent|centering|vspace|hspace|textbackslash|textasciicircum|textasciitilde|textdegree|textunderscore|begin|end|item|section|subsection|caption|label|ref|pageref|url|href|verb|input|includegraphics|color|textcolor|fbox|rule|quad|qquad|smallskip|medskip|bigskip|Qlab|MCQ|Sol|Part|Opt|TFi|ShortBox|Lines)\b/;
+
+const MATH_ONLY_CMD_SET = new Set([
+  // Accents / vectors
+  'vec', 'overrightarrow', 'overleftarrow', 'hat', 'widehat', 'bar', 'overline',
+  'tilde', 'widetilde', 'dot', 'ddot', 'acute', 'grave', 'breve', 'check',
+  // Fractions / roots / big ops
+  'frac', 'dfrac', 'tfrac', 'cfrac', 'sqrt', 'sum', 'prod', 'coprod',
+  'int', 'iint', 'iiint', 'oint', 'lim', 'infty', 'binom', 'dbinom',
+  // Greek letters & physics symbols
+  'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'varepsilon', 'zeta', 'eta',
+  'theta', 'vartheta', 'iota', 'kappa', 'lambda', 'mu', 'nu', 'xi', 'pi',
+  'varpi', 'rho', 'varrho', 'sigma', 'varsigma', 'tau', 'upsilon', 'phi',
+  'varphi', 'chi', 'psi', 'omega', 'Gamma', 'Delta', 'Theta', 'Lambda', 'Xi',
+  'Pi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega', 'ell', 'hbar', 'nabla',
+  'partial', 'circ', 'degree', 'angle', 'triangle',
+  // Operators / relations / arrows
+  'cdot', 'times', 'div', 'pm', 'mp', 'approx', 'equiv', 'propto', 'neq', 'ne',
+  'le', 'ge', 'leq', 'geq', 'll', 'gg', 'sim', 'simeq', 'cong', 'perp',
+  'parallel', 'in', 'notin', 'subset', 'supset', 'subseteq', 'supseteq',
+  'cup', 'cap', 'emptyset', 'forall', 'exists', 'rightarrow', 'leftarrow',
+  'leftrightarrow', 'Rightarrow', 'Leftarrow', 'Leftrightarrow', 'to',
+  'mapsto', 'iff', 'implies', 'longrightarrow', 'xrightarrow', 'xleftarrow',
+  // Functions
+  'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan',
+  'sinh', 'cosh', 'tanh', 'log', 'ln', 'lg', 'exp', 'max', 'min', 'sup', 'inf',
+  'det', 'dim', 'ker', 'deg',
+  // Math styling / delimiters / chemistry
+  'mathrm', 'mathbf', 'mathit', 'mathsf', 'mathtt', 'mathcal', 'mathbb',
+  'boldsymbol', 'left', 'right', 'big', 'Big', 'bigg', 'Bigg', 'ce', 'pu',
+  'stackrel', 'overset', 'underset', 'boxed',
+]);
+
+const UNICODE_GREEK_TO_LATEX: Record<string, string> = {
+  μ: '\\mu',
+  µ: '\\mu',
+  α: '\\alpha',
+  β: '\\beta',
+  γ: '\\gamma',
+  δ: '\\delta',
+  Δ: '\\Delta',
+  ε: '\\varepsilon',
+  θ: '\\theta',
+  λ: '\\lambda',
+  ω: '\\omega',
+  Ω: '\\Omega',
+  π: '\\pi',
+  ρ: '\\rho',
+  σ: '\\sigma',
+  φ: '\\varphi',
+  τ: '\\tau',
+  Σ: '\\Sigma',
+};
+
+const UNICODE_MATH_OP_TO_LATEX: Record<string, string> = {
+  '·': '\\cdot',
+  '×': '\\times',
+  '÷': '\\div',
+  '±': '\\pm',
+  '≤': '\\le',
+  '≥': '\\ge',
+  '≠': '\\neq',
+  '≈': '\\approx',
+  '→': '\\rightarrow',
+  '⇒': '\\Rightarrow',
+  '⇔': '\\Leftrightarrow',
+};
+
+const UNICODE_MATH_CHAR_RE = /[μµαβγδΔεθλωΩπρσφτΣ·×÷±≤≥≠≈→⇒⇔]/;
+
+const ASCII_VI_STOPWORDS = new Set([
+  'la', 'va', 'co', 'de', 'do', 'di', 'ra', 'ta', 'ca', 'ba', 'bi', 'se', 'so',
+  'tu', 'vi', 'xa', 'an', 'in', 'om', 'em', 'oi', 'ay', 'cho', 'voi', 'khi',
+  'sau', 'hay', 'thi', 'nhu', 'den', 'roi', 'cua', 'mot', 'hai', 'cac', 'nay',
+  'kia', 'nao', 'day', 'sao', 'nen', 'con', 'hon', 'nhat', 'truc', 'phuong',
+  'trong', 'ngoai', 'tren', 'duoi', 'giua', 'theo', 'bang', 'duoc', 'luon',
+  'khong', 'nhung', 'nhieu', 'cung', 'chi', 'lai', 'vao', 'len', 'xuong',
+]);
+
+/** Consumes a balanced `{...}` group starting at `start`, returning index after `}` or -1. */
+function skipBalancedBraceGroup(s: string, start: number): number {
+  if (s[start] !== '{') return -1;
+  let depth = 0;
+  for (let i = start; i < s.length; i++) {
+    if (s[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Consumes one LaTeX command and its immediate braced/simple arguments (e.g. `\frac{\vec{F}}{m}`). */
+function consumeMathCommand(s: string, start: number): { end: number; name: string } | null {
+  if (s[start] !== '\\' || start + 1 >= s.length) return null;
+  let j = start + 1;
+  while (j < s.length && /[A-Za-z]/.test(s[j])) j++;
+  if (j === start + 1) return null;
+  const name = s.slice(start + 1, j);
+  if (!MATH_ONLY_CMD_SET.has(name) && name !== 'text') return null;
+
+  // How many mandatory arguments to consume
+  let requiredArgs = 0;
+  if (name === 'frac' || name === 'dfrac' || name === 'tfrac' || name === 'cfrac' || name === 'binom' || name === 'dbinom' || name === 'stackrel' || name === 'overset' || name === 'underset') {
+    requiredArgs = 2;
+  } else if (
+    name === 'vec' || name === 'overrightarrow' || name === 'overleftarrow' ||
+    name === 'hat' || name === 'widehat' || name === 'bar' || name === 'overline' ||
+    name === 'tilde' || name === 'widetilde' || name === 'dot' || name === 'ddot' ||
+    name === 'sqrt' || name === 'mathrm' || name === 'mathbf' || name === 'mathit' ||
+    name === 'mathsf' || name === 'mathtt' || name === 'mathcal' || name === 'mathbb' ||
+    name === 'boldsymbol' || name === 'ce' || name === 'pu' || name === 'text' ||
+    name === 'boxed'
+  ) {
+    requiredArgs = 1;
+  }
+
+  let cur = j;
+  // Optional [...] for \sqrt[n]{x} or \xrightarrow[below]{above}
+  if (name === 'sqrt' || name === 'xrightarrow' || name === 'xleftarrow') {
+    let k = cur;
+    while (k < s.length && s[k] === ' ') k++;
+    if (s[k] === '[') {
+      const close = s.indexOf(']', k + 1);
+      if (close !== -1) cur = close + 1;
+    }
+  }
+
+  for (let a = 0; a < requiredArgs; a++) {
+    let k = cur;
+    while (k < s.length && s[k] === ' ') k++;
+    if (s[k] === '{') {
+      const endBrace = skipBalancedBraceGroup(s, k);
+      if (endBrace !== -1) {
+        cur = endBrace;
+        continue;
+      }
+      break;
+    }
+    if (a === 0 && (name === 'vec' || name === 'hat' || name === 'bar' || name === 'tilde' || name === 'dot' || name === 'ddot')) {
+      // Unbraced single token like \vec a
+      if (k < s.length && /[A-Za-z0-9]/.test(s[k])) {
+        cur = k + 1;
+        continue;
+      }
+    }
+    if ((name === 'frac' || name === 'dfrac' || name === 'tfrac') && k < s.length) {
+      // Support unbraced \frac12 or \frac{\vec F}m
+      if (s[k] === '\\') {
+        const nested = consumeMathCommand(s, k);
+        if (nested) {
+          cur = nested.end;
+          continue;
+        }
+      } else if (/[A-Za-z0-9]/.test(s[k])) {
+        cur = k + 1;
+        continue;
+      }
+    }
+    break;
+  }
+
+  return { end: cur, name };
+}
+
+function hasMathOnlyCommand(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && i + 1 < s.length && /[A-Za-z]/.test(s[i + 1])) {
+      let j = i + 1;
+      while (j < s.length && /[A-Za-z]/.test(s[j])) j++;
+      if (MATH_ONLY_CMD_SET.has(s.slice(i + 1, j))) return true;
+      i = j - 1;
+    }
+  }
+  return false;
+}
+
+function normalizeBareMathContent(expr: string): string {
+  // 1. Convert Unicode Greek & math operators to LaTeX commands (preserve spacing before letters)
+  let out = '';
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    const greek = UNICODE_GREEK_TO_LATEX[ch];
+    if (greek) {
+      const next = expr[i + 1] || '';
+      out += /[A-Za-z]/.test(next) ? `${greek} ` : greek;
+      continue;
+    }
+    const op = UNICODE_MATH_OP_TO_LATEX[ch];
+    if (op) {
+      const next = expr[i + 1] || '';
+      out += /[A-Za-z]/.test(next) ? `${op} ` : op;
+      continue;
+    }
+    out += ch;
+  }
+
+  // 2. Wrap bare multi-letter subscripts (e.g. F_ms -> F_{\mathrm{ms}}, v_tb -> v_{\mathrm{tb}})
+  // while leaving single-char subscripts (\mu_t, v_0, F_1), braced subscripts (F_{ms}),
+  // and escaped underscores (\_) untouched.
+  out = out.replace(
+    /(?<![\\])([A-Za-z0-9}])_([A-Za-z]{2,})(?![A-Za-z0-9{])/g,
+    (_m, base: string, sub: string) => `${base}_{\\mathrm{${sub}}}`,
+  );
+
+  return out.trim();
+}
+
+function splitTrailingSentencePunct(s: string): { core: string; suffix: string } {
+  const trail = s.match(/([ \t]*[.,;:!?]+[ \t]*|[ \t]+)$/);
+  if (!trail) return { core: s, suffix: '' };
+  return {
+    core: s.slice(0, s.length - trail[0].length),
+    suffix: trail[0],
+  };
+}
+
+function isPureBareFormulaLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (LATEX_ENV_GUARD_RE.test(trimmed)) return false;
+  if (PROSE_LATEX_CMD_RE.test(trimmed)) return false;
+  if (trimmed.includes('$') || trimmed.includes('\\%') || trimmed.includes('\\&') || trimmed.includes('\\#') || trimmed.includes('\\_')) {
+    return false;
+  }
+  // Remove \text{...} / \mathrm{...} content when checking for Vietnamese prose
+  const withoutTextArgs = trimmed.replace(/\\(?:text|mathrm|mathbf|mathit)\{[^{}]*\}/g, '');
+  if (VIETNAMESE_DIACRITIC_RE.test(withoutTextArgs)) return false;
+
+  const hasMathCmd = hasMathOnlyCommand(trimmed);
+  const hasGreekFormula = UNICODE_MATH_CHAR_RE.test(trimmed) && (/[=_^/]/.test(trimmed) || hasMathCmd);
+  const hasAsciiSubEq =
+    /[A-Za-z]_[A-Za-z0-9]+/.test(trimmed) && /[=+\-*/]/.test(trimmed);
+
+  if (!hasMathCmd && !hasGreekFormula && !hasAsciiSubEq) return false;
+
+  // Reject lines that contain plain ASCII prose words (4+ letters outside commands/subscripts)
+  const stripped = withoutTextArgs
+    .replace(/\\[A-Za-z]+/g, ' ')
+    .replace(/[A-Za-z0-9]+_[A-Za-z0-9{}]+/g, ' ')
+    .replace(/[{}()[\]=+\-*/^.,;:!?<>|0-9μµαβγδΔεθλωΩπρσφτΣ·×÷±≤≥≠≈→⇒⇔]/g, ' ');
+  const leftoverWords = stripped.trim().split(/\s+/).filter(Boolean);
+  for (const w of leftoverWords) {
+    if (w.length >= 4 || ASCII_VI_STOPWORDS.has(w.toLowerCase())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function balanceParensInSpan(s: string): { text: string; trimmedLeft: string; trimmedRight: string } {
+  let open = 0;
+  let close = 0;
+  for (const ch of s) {
+    if (ch === '(') open++;
+    else if (ch === ')') close++;
+  }
+  let text = s;
+  let trimmedLeft = '';
+  let trimmedRight = '';
+  while (open > close && text.startsWith('(')) {
+    trimmedLeft += '(';
+    text = text.slice(1);
+    open--;
+  }
+  while (close > open && text.endsWith(')')) {
+    trimmedRight = ')' + trimmedRight;
+    text = text.slice(0, -1);
+    close--;
+  }
+  return { text, trimmedLeft, trimmedRight };
+}
+
+function wrapMixedLineBareMath(line: string): string {
+  const hasSubEq =
+    /[A-Za-z]_[A-Za-z0-9]+/.test(line) && /[=+\-*/]/.test(line);
+  if (!hasMathOnlyCommand(line) && !UNICODE_MATH_CHAR_RE.test(line) && !hasSubEq) {
+    return line;
+  }
+
+  // Find seed spans: math-only commands (with args), Unicode Greek paired with math syntax,
+  // or ASCII subscript tokens paired with an equation operator (e.g. "v = v_0 + at", "F_ms = 2 N")
+  const seeds: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '\\') {
+      const cmd = consumeMathCommand(line, i);
+      if (cmd && cmd.name !== 'text') {
+        let end = cmd.end;
+        // Include immediate _sub / ^sup attached to command
+        while (end < line.length && (line[end] === '_' || line[end] === '^')) {
+          end++;
+          if (line[end] === '{') {
+            const b = skipBalancedBraceGroup(line, end);
+            if (b !== -1) end = b;
+            else break;
+          } else {
+            while (end < line.length && /[A-Za-z0-9]/.test(line[end])) end++;
+          }
+        }
+        seeds.push({ start: i, end });
+        i = end - 1;
+        continue;
+      }
+      // Skip unknown command name so we don't rescan inside it
+      let j = i + 1;
+      while (j < line.length && /[A-Za-z]/.test(line[j])) j++;
+      if (j > i + 1) i = j - 1;
+      continue;
+    }
+    if (UNICODE_GREEK_TO_LATEX[line[i]]) {
+      const prev = line[i - 1] || '';
+      const next = line[i + 1] || '';
+      const nearMath =
+        next === '_' ||
+        next === '^' ||
+        /[=+\-*/]/.test(prev) ||
+        /[=+\-*/]/.test(next) ||
+        /\s[=+\-*/]/.test(line.slice(i + 1, i + 4)) ||
+        /[=+\-*/]\s$/.test(line.slice(Math.max(0, i - 3), i));
+      if (nearMath) {
+        let end = i + 1;
+        while (end < line.length && (line[end] === '_' || line[end] === '^')) {
+          end++;
+          if (line[end] === '{') {
+            const b = skipBalancedBraceGroup(line, end);
+            if (b !== -1) end = b;
+            else break;
+          } else {
+            while (end < line.length && /[A-Za-z0-9]/.test(line[end])) end++;
+          }
+        }
+        seeds.push({ start: i, end });
+        i = end - 1;
+      }
+      continue;
+    }
+    if (hasSubEq && /[A-Za-z]/.test(line[i]) && (i === 0 || !/[A-Za-zÀ-ỹ0-9_\\]/.test(line[i - 1]))) {
+      const subMatch = line.slice(i).match(/^[A-Za-z][A-Za-z0-9]*_(?:\{[^{}]+\}|[A-Za-z0-9]+)/);
+      if (subMatch) {
+        const end = i + subMatch[0].length;
+        const leftCtx = line.slice(Math.max(0, i - 4), i);
+        const rightCtx = line.slice(end, end + 4);
+        if (/[=+\-*/]/.test(leftCtx) || /[=+\-*/]/.test(rightCtx)) {
+          seeds.push({ start: i, end });
+          i = end - 1;
+        }
+      }
+    }
+  }
+
+  if (seeds.length === 0) return line;
+
+  // Expand each seed left and right over connected formula tokens
+  const isOpChar = (ch: string) =>
+    /[=+\-*/<>·×÷±≤≥≠≈→⇒⇔]/.test(ch);
+  const isAsciiVarToken = (tok: string): boolean => {
+    if (!tok || VIETNAMESE_DIACRITIC_RE.test(tok)) return false;
+    if (/^\\/.test(tok)) return true;
+    if (/^[0-9]+(?:[.,][0-9]+)?$/.test(tok)) return true;
+    if (/^[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9{}]+$/.test(tok)) return true;
+    if (/^[A-Za-z0-9]+\^[A-Za-z0-9{}+\-]+$/.test(tok)) return true;
+    if (ASCII_VI_STOPWORDS.has(tok.toLowerCase())) return false;
+    return /^[A-Za-z]{1,2}$/.test(tok);
+  };
+
+  const expanded: Array<{ start: number; end: number }> = [];
+  for (const seed of seeds) {
+    let s = seed.start;
+    let e = seed.end;
+
+    // Expand LEFT over directly attached tokens / operators / variables
+    while (s > 0) {
+      let p = s;
+      // Directly attached factor (e.g. m\vec{a}, 2\pi, 30^\circ, F_\mathrm{ms}, or (\vec{F})
+      if (/[A-Za-zÀ-ỹ0-9({^_]/.test(line[p - 1])) {
+        const ch = line[p - 1];
+        if (ch === '(') {
+          s = p - 1;
+          continue;
+        }
+        let q = p;
+        while (q > 0 && /[A-Za-zÀ-ỹ0-9_^}{]/.test(line[q - 1])) q--;
+        const tok = line.slice(q, p);
+        const coreTok = tok.replace(/[_^]+$/, '');
+        if (coreTok && isAsciiVarToken(coreTok) && !VIETNAMESE_DIACRITIC_RE.test(coreTok)) {
+          s = q;
+          continue;
+        }
+        break;
+      }
+      // Skip whitespace only if an operator or directly linked formula token precedes it
+      while (p > 0 && (line[p - 1] === ' ' || line[p - 1] === '\t')) p--;
+      if (p === 0) break;
+      if (isOpChar(line[p - 1])) {
+        let opStart = p - 1;
+        while (opStart > 0 && isOpChar(line[opStart - 1])) opStart--;
+        // Also absorb LHS token before operator (e.g. "F_ms = " -> absorb "F_ms")
+        let lhsEnd = opStart;
+        while (lhsEnd > 0 && (line[lhsEnd - 1] === ' ' || line[lhsEnd - 1] === '\t')) lhsEnd--;
+        let lhsStart = lhsEnd;
+        while (lhsStart > 0 && /[A-Za-zÀ-ỹ0-9_^}{]/.test(line[lhsStart - 1])) lhsStart--;
+        const lhsTok = line.slice(lhsStart, lhsEnd);
+        if (lhsTok && isAsciiVarToken(lhsTok) && (lhsStart === 0 || !/[A-Za-zÀ-ỹ]/.test(line[lhsStart - 1]))) {
+          s = lhsStart;
+        } else {
+          s = opStart;
+        }
+        continue;
+      }
+      break;
+    }
+
+    // Expand RIGHT over attached subscripts/superscripts, operators, commands, and short variables
+    let prevWasMathFactor = true;
+    while (e < line.length) {
+      // Immediate _sub or ^sup (including braced _{...}, ^{...}, or ^\circ)
+      if (line[e] === '_' || line[e] === '^') {
+        e++;
+        if (line[e] === '{') {
+          const b = skipBalancedBraceGroup(line, e);
+          if (b !== -1) {
+            e = b;
+            prevWasMathFactor = true;
+            continue;
+          }
+          break;
+        }
+        if (line[e] === '\\') {
+          const cmd = consumeMathCommand(line, e);
+          if (cmd) {
+            e = cmd.end;
+            prevWasMathFactor = true;
+            continue;
+          }
+          break;
+        }
+        while (e < line.length && /[A-Za-z0-9+\-]/.test(line[e])) e++;
+        prevWasMathFactor = true;
+        continue;
+      }
+      // Immediate command (e.g. m\vec{a} or \vec{F}\vec{a})
+      if (line[e] === '\\') {
+        const cmd = consumeMathCommand(line, e);
+        if (cmd) {
+          e = cmd.end;
+          prevWasMathFactor = true;
+          continue;
+        }
+        break;
+      }
+      // Immediate operator or closing paren belonging to this span
+      if (isOpChar(line[e]) || line[e] === ')') {
+        e++;
+        prevWasMathFactor = line[e - 1] !== ')';
+        continue;
+      }
+      // Immediate factor (e.g. \vec{F}m or 2a) — scan full Unicode word so "với" is never split
+      if (/[A-Za-zÀ-ỹ0-9]/.test(line[e])) {
+        let q = e;
+        while (q < line.length && /[A-Za-zÀ-ỹ0-9]/.test(line[q])) q++;
+        // Include attached decimal like 0,25 or 0.5
+        if ((line[q] === ',' || line[q] === '.') && /\d/.test(line[q - 1]) && /\d/.test(line[q + 1] || '')) {
+          q++;
+          while (q < line.length && /\d/.test(line[q])) q++;
+        }
+        const tok = line.slice(e, q);
+        if (!VIETNAMESE_DIACRITIC_RE.test(tok) && (isAsciiVarToken(tok) || line[q] === '_' || line[q] === '^')) {
+          e = q;
+          prevWasMathFactor = true;
+          continue;
+        }
+        break;
+      }
+      // Whitespace lookahead
+      if (line[e] === ' ' || line[e] === '\t') {
+        let p = e;
+        while (p < line.length && (line[p] === ' ' || line[p] === '\t')) p++;
+        if (p >= line.length) break;
+        if (isOpChar(line[p])) {
+          e = p + 1;
+          prevWasMathFactor = true;
+          continue;
+        }
+        if (line[p] === '\\') {
+          const cmd = consumeMathCommand(line, p);
+          if (cmd) {
+            e = cmd.end;
+            prevWasMathFactor = true;
+            continue;
+          }
+          break;
+        }
+        if (UNICODE_GREEK_TO_LATEX[line[p]]) {
+          e = p + 1;
+          prevWasMathFactor = true;
+          continue;
+        }
+        if (prevWasMathFactor && /[A-Za-zÀ-ỹ0-9(]/.test(line[p])) {
+          if (line[p] === '(') {
+            // Only pull '(' if it contains no Vietnamese prose
+            const closeIdx = line.indexOf(')', p + 1);
+            if (closeIdx !== -1 && !VIETNAMESE_DIACRITIC_RE.test(line.slice(p, closeIdx + 1))) {
+              e = closeIdx + 1;
+              prevWasMathFactor = false;
+              continue;
+            }
+            break;
+          }
+          let q = p;
+          while (q < line.length && /[A-Za-zÀ-ỹ0-9_^}{]/.test(line[q])) q++;
+          if ((line[q] === ',' || line[q] === '.') && /\d/.test(line[q - 1]) && /\d/.test(line[q + 1] || '')) {
+            q++;
+            while (q < line.length && /\d/.test(line[q])) q++;
+          }
+          const tok = line.slice(p, q);
+          // Only absorb single-letter variables, subscripted/superscripted vars, numbers,
+          // or "ma" right after a formula factor containing '=' (e.g. "F_ms = \mu_t ma")
+          const afterHasEq = line.slice(s, e).includes('=');
+          const isNumeric = /^\d+(?:[.,]\d+)?$/.test(tok);
+          const isSingleVar = /^[A-Za-z]$/.test(tok) && !ASCII_VI_STOPWORDS.has(tok.toLowerCase());
+          const isSubSupVar = /[A-Za-z0-9][_^][A-Za-z0-9{]/.test(tok);
+          const isKnownFactor = afterHasEq && /^[A-Za-z]{1,2}$/.test(tok) && !ASCII_VI_STOPWORDS.has(tok.toLowerCase());
+          if (!VIETNAMESE_DIACRITIC_RE.test(tok) && (isNumeric || isSingleVar || isSubSupVar || isKnownFactor)) {
+            e = q;
+            prevWasMathFactor = false;
+            continue;
+          }
+        }
+        break;
+      }
+      break;
+    }
+
+    // Merge overlapping/adjacent expanded spans
+    const last = expanded[expanded.length - 1];
+    if (last && s <= last.end) {
+      last.end = Math.max(last.end, e);
+    } else {
+      expanded.push({ start: s, end: e });
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const span of expanded) {
+    out += line.slice(cursor, span.start);
+    const rawSpan = line.slice(span.start, span.end);
+    const leadWs = (rawSpan.match(/^[ \t]*/) || [''])[0];
+    const { core: noTrail, suffix } = splitTrailingSentencePunct(rawSpan.slice(leadWs.length));
+    const balanced = balanceParensInSpan(noTrail);
+    const normalized = normalizeBareMathContent(balanced.text);
+    if (normalized) {
+      out += `${leadWs}${balanced.trimmedLeft}$${normalized}$${balanced.trimmedRight}${suffix}`;
+    } else {
+      out += rawSpan;
+    }
+    cursor = span.end;
+  }
+  out += line.slice(cursor);
+  return out;
+}
+
+/**
+ * Wraps bare LaTeX math expressions that were emitted without `$...$` delimiters
+ * (e.g. `\vec{a} = \frac{\vec{F}}{m}.`, `F_ms = \mu_t N.`, `F_ms = \frac{N}{\mu_t}.`)
+ * so XeLaTeX/pdfLaTeX never drops vectors, splits fractions, or renders escaped `\_`.
+ * Pure prose segments without math-only commands are left completely untouched.
+ */
+export function wrapBareLatexMath(prose: string): string {
+  if (!prose) return '';
+  if (LATEX_ENV_GUARD_RE.test(prose)) return prose;
+  if (!hasMathOnlyCommand(prose) && !UNICODE_MATH_CHAR_RE.test(prose) && !/[A-Za-z]_[A-Za-z0-9]+/.test(prose)) {
+    return prose;
+  }
+
+  return prose
+    .split(/\r?\n/)
+    .map((line) => {
+      if (isPureBareFormulaLine(line)) {
+        const leadWs = (line.match(/^[ \t]*/) || [''])[0];
+        const { core, suffix } = splitTrailingSentencePunct(line.slice(leadWs.length));
+        const normalized = normalizeBareMathContent(core);
+        return normalized ? `${leadWs}$${normalized}$${suffix}` : line;
+      }
+      return wrapMixedLineBareMath(line);
+    })
+    .join('\n');
+}
+
+/**
+ * Escapes prose-only LaTeX special characters (%, &, #, _, stray $) and safely
+ * wraps bare superscripts (e.g. m/s^2, t^2, s^-1, 10^{-3}) and bare LaTeX math
+ * formulas (e.g. \vec{a} = \frac{\vec{F}}{m}, F_ms = \mu_t N) in closed $...$
+ * so XeLaTeX never triggers "! Missing $ inserted." or drops math tokens.
+ */
+export function escapeLatexProseSegment(part: string): string {
+  const withMath = wrapBareLatexMath(part);
+  return withMath
+    .split(MATH_SEGMENT_RE)
+    .map((sub, idx) => {
+      if (idx % 2 === 1) return sub;
+      return sub
+        .replace(/(?<!\\)%/g, '\\%')
+        .replace(/(?<!\\)&/g, '\\&')
+        .replace(/(?<!\\)#/g, '\\#')
+        .replace(/(?<!\\)\$/g, '\\$')
+        .replace(
+          /(?<!\\)\^(?:\{([^{}]+)\}|([+-]?\d+|[a-zA-Z])|)/g,
+          (_match, braced: string | undefined, simple: string | undefined) => {
+            if (braced !== undefined) return `$^{${braced}}$`;
+            if (simple !== undefined) return `$^{${simple}}$`;
+            return '\\textasciicircum{}';
+          },
+        )
+        .split(MATH_SEGMENT_RE)
+        .map((inner, innerIdx) =>
+          innerIdx % 2 === 1 ? inner : inner.replace(/(?<!\\)_/g, '\\_'),
+        )
+        .join('');
+    })
+    .join('');
+}
 
 /**
  * Formats decimal numbers inside math delimiters ($...$, $$...$$, \(...\), \[...\])
@@ -210,7 +846,8 @@ export function formatDecimalCommasInMath(text: string): string {
 /**
  * Prepares prose + inline math content for examTemplate.js:
  * - Keeps math blocks verbatim (only normalizes decimal comma `{,}` inside math)
- * - Escapes unescaped %, &, #, _ in prose text
+ * - Auto-wraps bare LaTeX formulas (missing `$...$`) and formats decimal commas inside them
+ * - Escapes unescaped %, &, #, _, stray $ and wraps bare ^ exponents in prose
  * - Converts newlines in prose into LaTeX linebreaks (`\\ `) for clean sub-item formatting
  */
 export function sanitizeLatexBodyText(raw: string): string {
@@ -223,12 +860,14 @@ export function sanitizeLatexBodyText(raw: string): string {
       if (idx % 2 === 1) {
         return part.replace(/(?<=\d),(?=\d)/g, '{,}').replace(/(?<=\d)\.(?=\d)/g, '{,}');
       }
-      return part
-        .replace(/(?<!\\)%/g, '\\%')
-        .replace(/(?<!\\)&/g, '\\&')
-        .replace(/(?<!\\)#/g, '\\#')
-        .replace(/(?<!\\)_/g, '\\_')
-        .replace(/\r?\n+/g, '\\\\ ');
+      return escapeLatexProseSegment(part)
+        .split(MATH_SEGMENT_RE)
+        .map((sub, subIdx) =>
+          subIdx % 2 === 1
+            ? sub.replace(/(?<=\d),(?=\d)/g, '{,}').replace(/(?<=\d)\.(?=\d)/g, '{,}')
+            : sub.replace(/\r?\n+/g, '\\\\ '),
+        )
+        .join('');
     })
     .join('');
 }

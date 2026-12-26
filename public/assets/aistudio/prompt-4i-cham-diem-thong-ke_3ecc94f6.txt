@@ -1,0 +1,798 @@
+BƯỚC 4i – CHẤM ĐIỂM NHANH, THỐNG KÊ LỚP, ĐỀ ÔN BÙ (phần lõi đã kiểm thử + giao diện)
+
+QUY TẮC CHUNG
+- GIỮ NGUYÊN mọi tính năng hiện có. Chỉ thêm tệp mới và gắn vào giao diện; không viết lại các tệp cũ.
+- Hai tệp mã dưới đây đã được kiểm thử (tsc sạch, test đạt hết). Tạo ĐÚNG NGUYÊN VĂN từng ký tự, KHÔNG sửa logic, KHÔNG đổi tên hàm, KHÔNG rút gọn. Nếu thấy cần sửa thì dừng lại và báo cho tôi, đừng tự sửa.
+- Phần lõi chạy hoàn toàn trên trình duyệt, KHÔNG gọi Gemini, KHÔNG gửi dữ liệu lên máy chủ (trừ chỗ tôi nói rõ).
+- Thư viện: dùng mathjs đã có sẵn trong package.json; không thêm thư viện nặng.
+- Xong thì chạy: npx tsc --noEmit và npx tsx --test src/utils/*.test.ts. Nếu không chạy được lệnh, hãy kiểm tra app build được và báo rõ phần nào chưa kiểm tra.
+
+- Dữ liệu học sinh (họ tên, điểm) CHỈ lưu trên máy bằng IndexedDB; tuyệt đối không gửi lên máy chủ, Gemini hay ghi vào console/nhật ký. Có nút 'Xóa dữ liệu học sinh' (có xác nhận).
+- Quy tắc điểm câu Đúng/Sai (mặc định theo đề tham khảo 2025): đúng 1 ý được 0,1; 2 ý được 0,25; 3 ý được 0,5; 4 ý được 1 điểm trên mỗi câu. Hằng số này lấy từ TY_LE_CHAM_DUNG_SAI trong examShuffler; cho phép thầy xem và chỉnh trong cài đặt chấm điểm.
+- Ngưỡng xếp loại mặc định: Giỏi từ 8, Khá từ 6,5, Trung bình từ 5, còn lại Yếu (thang 10); cho phép chỉnh, và ghi chú để thầy đối chiếu với quy định hiện hành của Bộ và của trường.
+
+PHẦN 1 – TẠO HAI TỆP LÕI (nguyên văn)
+
+=== TỆP: src/utils/gradingStats.ts ===
+```ts
+import type { DangCauHoi, MaDeDaTron } from '../types/exam.ts';
+import { chuanHoaDapAnTracNghiem, phanTichDungSai } from './questionVerification.ts';
+import { TY_LE_CHAM_DUNG_SAI } from './examShuffler.ts';
+
+// Bước 4i: chấm điểm nhanh, thống kê lớp, đề xuất đề ôn bù. Toàn bộ chạy trên trình duyệt,
+// không gửi dữ liệu học sinh lên máy chủ hay Gemini.
+
+export type TraLoiHocSinh = string | number | null;
+
+export interface CauDapAn {
+  cauHoiGocId: string;
+  dang: DangCauHoi;
+  dapAn: string;
+  diemToiDa: number;
+  lessonId?: string;
+  lessonTitle?: string;
+  /** Phương án của câu trong mã đề này (đã trộn), để thống kê chọn nhầm theo nội dung. */
+  phuongAn?: string[];
+}
+
+export interface KhoaMaDe {
+  maDe: string;
+  cauHoi: CauDapAn[];
+}
+
+export interface BaiLamHocSinh {
+  stt?: number;
+  hoTen: string;
+  maDe: string;
+  traLoi: TraLoiHocSinh[];
+}
+
+export type TrangThaiCau = 'dung' | 'mot_phan' | 'sai' | 'bo_trong';
+
+export interface KetQuaCau {
+  cauHoiGocId: string;
+  diem: number;
+  diemToiDa: number;
+  trangThai: TrangThaiCau;
+  /** Trắc nghiệm: chữ cái học sinh chọn (nếu có). */
+  chon?: string;
+}
+
+export interface HocSinhDaCham {
+  stt?: number;
+  hoTen: string;
+  maDe: string;
+  tong: number;
+  diemToiDa: number;
+  theoDang: Record<DangCauHoi, number>;
+  chiTiet: KetQuaCau[];
+}
+
+const round2 = (x: number) => Math.round(x * 100) / 100;
+const round4 = (x: number) => Math.round(x * 10000) / 10000;
+
+export const TY_LE_DUNG_SAI_THEO_SO_Y: Record<number, number> = Object.fromEntries(
+  [[0, 0], ...TY_LE_CHAM_DUNG_SAI.map((r) => [r.soY, r.tyLe])],
+);
+
+export function khoaTuMaDe(m: MaDeDaTron): KhoaMaDe {
+  return {
+    maDe: m.maDe,
+    cauHoi: m.tatCaCauHoi.map((q) => ({
+      cauHoiGocId: q.cauHoiGocId,
+      dang: q.dang,
+      dapAn: q.dapAn,
+      diemToiDa: q.diemToiDa,
+      lessonId: q.lessonId,
+      lessonTitle: q.lessonTitle,
+      phuongAn: q.phuongAn,
+    })),
+  };
+}
+
+function parseDungSaiHocSinh(raw: string): Array<boolean | null> {
+  const compact = raw.replace(/[\s,;]/g, '').toUpperCase();
+  if (/^[ĐDSTF10\-?]{4}$/.test(compact)) {
+    return [...compact].map((c) => (c === 'Đ' || c === 'D' || c === 'T' || c === '1' ? true : c === 'S' || c === 'F' || c === '0' ? false : null));
+  }
+  return phanTichDungSai(raw);
+}
+
+function chuanHoaSo(raw: string): { so: number | null; chuoi: string } {
+  const chuoi = raw.trim().replace(/\s+/g, '').replace(',', '.').toLowerCase();
+  if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(chuoi)) return { so: Number(chuoi), chuoi };
+  return { so: null, chuoi };
+}
+
+export function soKhopTraLoiNgan(dapAn: string, traLoi: string, dungSai = 0): boolean {
+  const a = chuanHoaSo(dapAn);
+  const b = chuanHoaSo(traLoi);
+  if (a.so !== null && b.so !== null) return Math.abs(a.so - b.so) <= dungSai + 1e-12;
+  return a.chuoi !== '' && a.chuoi === b.chuoi;
+}
+
+export interface TuyChonCham {
+  /** Sai số cho phép khi so khớp số ở câu trả lời ngắn (mặc định 0: phải đúng quy ước làm tròn). */
+  dungSaiTraLoiNgan?: number;
+}
+
+export function chamMotCau(q: CauDapAn, traLoi: TraLoiHocSinh, opts: TuyChonCham = {}): KetQuaCau {
+  const base = { cauHoiGocId: q.cauHoiGocId, diemToiDa: q.diemToiDa };
+  const blank = traLoi === null || traLoi === undefined || String(traLoi).trim() === '';
+  if (q.dang === 'tu_luan') {
+    const v = blank ? 0 : Number(String(traLoi).replace(',', '.'));
+    const diem = Number.isFinite(v) ? Math.min(q.diemToiDa, Math.max(0, v)) : 0;
+    return { ...base, diem: round2(diem), trangThai: blank ? 'bo_trong' : diem >= q.diemToiDa ? 'dung' : diem > 0 ? 'mot_phan' : 'sai' };
+  }
+  if (blank) return { ...base, diem: 0, trangThai: 'bo_trong' };
+  const s = String(traLoi);
+  if (q.dang === 'nhieu_lua_chon') {
+    const chon = chuanHoaDapAnTracNghiem(s);
+    const hopLe = /^[ABCD]$/.test(chon);
+    const dung = hopLe && chon === chuanHoaDapAnTracNghiem(q.dapAn);
+    return { ...base, diem: dung ? q.diemToiDa : 0, trangThai: dung ? 'dung' : 'sai', chon: hopLe ? chon : undefined };
+  }
+  if (q.dang === 'dung_sai') {
+    const key = phanTichDungSai(q.dapAn);
+    const got = parseDungSaiHocSinh(s);
+    const dung = key.filter((k, i) => k !== null && got[i] === k).length;
+    const diem = round2(q.diemToiDa * (TY_LE_DUNG_SAI_THEO_SO_Y[dung] ?? 0));
+    return { ...base, diem, trangThai: dung === 4 ? 'dung' : dung === 0 ? 'sai' : 'mot_phan' };
+  }
+  const dung = soKhopTraLoiNgan(q.dapAn, s, opts.dungSaiTraLoiNgan ?? 0);
+  return { ...base, diem: dung ? q.diemToiDa : 0, trangThai: dung ? 'dung' : 'sai' };
+}
+
+export function chamBai(khoa: KhoaMaDe, hs: BaiLamHocSinh, opts: TuyChonCham = {}): HocSinhDaCham {
+  const theoDang: Record<DangCauHoi, number> = { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 };
+  const chiTiet = khoa.cauHoi.map((q, i) => {
+    const r = chamMotCau(q, hs.traLoi[i] ?? null, opts);
+    theoDang[q.dang] = round2(theoDang[q.dang] + r.diem);
+    return r;
+  });
+  return {
+    stt: hs.stt,
+    hoTen: hs.hoTen,
+    maDe: hs.maDe,
+    tong: round2(chiTiet.reduce((s, r) => s + r.diem, 0)),
+    diemToiDa: round2(khoa.cauHoi.reduce((s, q) => s + q.diemToiDa, 0)),
+    theoDang,
+    chiTiet,
+  };
+}
+
+export function chamLop(
+  khoaList: readonly KhoaMaDe[],
+  danhSach: readonly BaiLamHocSinh[],
+  opts: TuyChonCham = {},
+): { daCham: HocSinhDaCham[]; loi: string[] } {
+  const byCode = new Map(khoaList.map((k) => [k.maDe, k]));
+  const daCham: HocSinhDaCham[] = [];
+  const loi: string[] = [];
+  for (const hs of danhSach) {
+    const khoa = byCode.get(hs.maDe);
+    if (!khoa) {
+      loi.push(`${hs.hoTen}: không có mã đề "${hs.maDe}".`);
+      continue;
+    }
+    daCham.push(chamBai(khoa, hs, opts));
+  }
+  return { daCham, loi };
+}
+
+// ----------------------------------------------------------------------------
+// Nhập nhanh bằng bàn phím
+// ----------------------------------------------------------------------------
+
+export type SoCauTheoDang = Record<DangCauHoi, number>;
+
+const THU_TU_DANG: DangCauHoi[] = ['nhieu_lua_chon', 'dung_sai', 'tra_loi_ngan', 'tu_luan'];
+const TRONG = new Set(['', '-', '?', '_', '.', '*']);
+
+/**
+ * Định dạng: các phần ngăn bằng "|", "/" hoặc xuống dòng, theo thứ tự I, II, III, IV (bỏ phần không có câu).
+ *  - Trắc nghiệm: chuỗi chữ cái, ví dụ "ABCDDABC" (dấu - hoặc ? là bỏ trống).
+ *  - Đúng/Sai: mỗi câu 4 ký tự Đ/S (hoặc D/S, T/F, 1/0), ví dụ "ĐSĐS SSĐĐ".
+ *  - Trả lời ngắn và tự luận: các giá trị cách nhau bằng khoảng trắng hoặc dấu ";" (số dùng dấu phẩy hoặc chấm).
+ */
+export function parseNhapNhanh(
+  text: string,
+  soCau: SoCauTheoDang,
+): { traLoi: TraLoiHocSinh[]; canhBao: string[] } {
+  const canhBao: string[] = [];
+  const sections = THU_TU_DANG.filter((d) => soCau[d] > 0);
+  let parts = text.split(/[|/\n]/).map((p) => p.trim());
+  if (parts.length > 1 && parts[parts.length - 1] === '') parts = parts.slice(0, -1);
+  if (sections.length === 1) parts = [parts.join(' ')];
+  if (parts.length !== sections.length) {
+    canhBao.push(`Có ${parts.length} phần nhưng đề cần ${sections.length} phần.`);
+  }
+  const out: TraLoiHocSinh[] = [];
+  sections.forEach((dang, idx) => {
+    const raw = parts[idx] ?? '';
+    const n = soCau[dang];
+    let items: TraLoiHocSinh[] = [];
+    if (dang === 'nhieu_lua_chon') {
+      const chars = [...raw.replace(/\s+/g, '').toUpperCase()];
+      items = chars.map((c) => (/^[ABCD]$/.test(c) ? c : null));
+      chars.forEach((c, i) => {
+        if (!/^[ABCD]$/.test(c) && !TRONG.has(c)) canhBao.push(`Phần trắc nghiệm, vị trí ${i + 1}: ký tự "${c}" không hợp lệ, coi như bỏ trống.`);
+      });
+    } else if (dang === 'dung_sai') {
+      const groups = raw.includes(' ') ? raw.split(/\s+/).filter(Boolean) : raw.match(/.{1,4}/gu) ?? [];
+      items = groups.map((g, i) => {
+        const compact = g.replace(/[,;]/g, '');
+        if (TRONG.has(compact)) return null;
+        if (!/^[ĐDSTF10\-?_.]{4}$/iu.test(compact)) {
+          canhBao.push(`Câu Đúng/Sai thứ ${i + 1}: "${g}" cần đúng 4 ký tự Đ/S.`);
+          return null;
+        }
+        return compact.toUpperCase();
+      });
+    } else {
+      items = raw.split(/[\s;]+/).filter((t) => t !== '').map((t) => (TRONG.has(t) ? null : t));
+    }
+    if (items.length > n) {
+      canhBao.push(`Phần ${dang}: nhập ${items.length} câu, đề chỉ có ${n}; bỏ phần dư.`);
+      items = items.slice(0, n);
+    }
+    while (items.length < n) items.push(null);
+    out.push(...items);
+  });
+  return { traLoi: out, canhBao };
+}
+
+export function parseDanhSachLop(text: string): { hocSinh: Array<{ stt: number; hoTen: string }>; canhBao: string[] } {
+  const hocSinh: Array<{ stt: number; hoTen: string }> = [];
+  const canhBao: string[] = [];
+  const seen = new Set<string>();
+  let next = 1;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let stt: number | null = null;
+    let ten = '';
+    const cols = line.split('\t').map((c) => c.trim()).filter((c) => c !== '');
+    if (cols.length >= 2 && /^\d+$/.test(cols[0])) {
+      stt = Number(cols[0]);
+      ten = cols[1];
+    } else if (cols.length >= 2) {
+      ten = cols[0];
+    } else {
+      const m = line.match(/^(\d+)[.)\s-]+(.+)$/u);
+      if (m) {
+        stt = Number(m[1]);
+        ten = m[2];
+      } else {
+        ten = line;
+      }
+    }
+    ten = ten.normalize('NFC').replace(/\s+/g, ' ').trim();
+    if (!ten) continue;
+    if (stt === null && /^(stt|số\s*tt|tt)\b|họ\s*(và)?\s*tên/i.test(ten)) continue;
+    if (stt !== null && /họ\s*(và)?\s*tên/i.test(ten)) continue;
+    const key = ten.toLowerCase();
+    if (seen.has(key)) canhBao.push(`Trùng tên: ${ten}`);
+    seen.add(key);
+    hocSinh.push({ stt: stt ?? next, hoTen: ten });
+    next = (stt ?? next) + 1;
+  }
+  return { hocSinh, canhBao };
+}
+
+// ----------------------------------------------------------------------------
+// Thống kê
+// ----------------------------------------------------------------------------
+
+export interface NguongXepLoai {
+  gioi: number;
+  kha: number;
+  trungBinh: number;
+}
+export const NGUONG_XEP_LOAI_MAC_DINH: NguongXepLoai = { gioi: 8, kha: 6.5, trungBinh: 5 };
+
+export interface ThongKeCau {
+  cauHoiGocId: string;
+  soHS: number;
+  tiLeDung: number;
+  doPhanBiet: number | null;
+  phoBienSai: { nhan: string; soHS: number; tyLe: number } | null;
+  nghiNhamChung: boolean;
+}
+
+export interface ThongKeBai {
+  lessonId: string;
+  lessonTitle: string;
+  tiLeDung: number;
+  soCau: number;
+}
+
+export interface ThongKeLop {
+  soHS: number;
+  trungBinh: number;
+  trungVi: number;
+  doLechChuan: number;
+  cao: number;
+  thap: number;
+  phoDiem: Array<{ tu: number; den: number; soHS: number }>;
+  xepLoai: Record<'gioi' | 'kha' | 'trungBinh' | 'yeu', { soHS: number; phanTram: number }>;
+  theoCau: ThongKeCau[];
+  theoBai: ThongKeBai[];
+}
+
+function nhanPhuongAn(q: CauDapAn, chon: string): string {
+  const idx = chon.charCodeAt(0) - 65;
+  const text = q.phuongAn?.[idx];
+  return text ? text.replace(/^[A-D][.)]\s*/, '').trim() : chon;
+}
+
+export function thongKeLop(
+  daCham: readonly HocSinhDaCham[],
+  khoaList: readonly KhoaMaDe[],
+  opts: { nguong?: NguongXepLoai; nguongNhamChung?: number } = {},
+): ThongKeLop {
+  const n = daCham.length;
+  const nguong = opts.nguong ?? NGUONG_XEP_LOAI_MAC_DINH;
+  const nguongNham = opts.nguongNhamChung ?? 0.3;
+  const byCode = new Map(khoaList.map((k) => [k.maDe, k]));
+  const scale = (h: HocSinhDaCham) => (h.diemToiDa > 0 ? (h.tong / h.diemToiDa) * 10 : 0);
+  const diem10 = daCham.map(scale);
+  const tb = n ? diem10.reduce((a, b) => a + b, 0) / n : 0;
+  const sorted = [...diem10].sort((a, b) => a - b);
+  const trungVi = n ? (n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2) : 0;
+  const sd = n ? Math.sqrt(diem10.reduce((s, x) => s + (x - tb) ** 2, 0) / n) : 0;
+
+  const phoDiem = Array.from({ length: 10 }, (_, i) => ({ tu: i, den: i + 1, soHS: 0 }));
+  for (const d of diem10) phoDiem[Math.min(9, Math.max(0, Math.floor(d + 1e-9)))].soHS++;
+
+  const xl = { gioi: 0, kha: 0, trungBinh: 0, yeu: 0 };
+  for (const d of diem10) {
+    if (d + 1e-9 >= nguong.gioi) xl.gioi++;
+    else if (d + 1e-9 >= nguong.kha) xl.kha++;
+    else if (d + 1e-9 >= nguong.trungBinh) xl.trungBinh++;
+    else xl.yeu++;
+  }
+  const xepLoai = Object.fromEntries(
+    Object.entries(xl).map(([k, v]) => [k, { soHS: v, phanTram: n ? Math.round((v / n) * 1000) / 10 : 0 }]),
+  ) as ThongKeLop['xepLoai'];
+
+  // Theo câu, gộp theo cauHoiGocId qua các mã đề.
+  const order = [...daCham.keys()].sort((a, b) => diem10[b] - diem10[a]);
+  const nhom = Math.max(1, Math.round(n * 0.27));
+  const top = new Set(order.slice(0, nhom));
+  const bottom = new Set(order.slice(n - nhom));
+  interface Acc {
+    got: number; max: number; topGot: number; topMax: number; botGot: number; botMax: number; soHS: number;
+    sai: Map<string, number>;
+  }
+  const acc = new Map<string, Acc>();
+  const baiAcc = new Map<string, { title: string; got: number; max: number; ids: Set<string> }>();
+  daCham.forEach((h, hi) => {
+    const khoa = byCode.get(h.maDe);
+    h.chiTiet.forEach((r, qi) => {
+      const q = khoa?.cauHoi[qi];
+      const a = acc.get(r.cauHoiGocId) ?? { got: 0, max: 0, topGot: 0, topMax: 0, botGot: 0, botMax: 0, soHS: 0, sai: new Map() };
+      a.got += r.diem; a.max += r.diemToiDa; a.soHS++;
+      if (top.has(hi)) { a.topGot += r.diem; a.topMax += r.diemToiDa; }
+      if (bottom.has(hi)) { a.botGot += r.diem; a.botMax += r.diemToiDa; }
+      if (q && q.dang === 'nhieu_lua_chon' && r.trangThai === 'sai' && r.chon) {
+        const label = nhanPhuongAn(q, r.chon);
+        a.sai.set(label, (a.sai.get(label) ?? 0) + 1);
+      }
+      acc.set(r.cauHoiGocId, a);
+      if (q?.lessonId) {
+        const b = baiAcc.get(q.lessonId) ?? { title: q.lessonTitle ?? q.lessonId, got: 0, max: 0, ids: new Set<string>() };
+        b.got += r.diem; b.max += r.diemToiDa; b.ids.add(r.cauHoiGocId);
+        baiAcc.set(q.lessonId, b);
+      }
+    });
+  });
+
+  const theoCau: ThongKeCau[] = [...acc.entries()].map(([id, a]) => {
+    const worst = [...a.sai.entries()].sort((x, y) => y[1] - x[1])[0];
+    const phoBienSai = worst ? { nhan: worst[0], soHS: worst[1], tyLe: round4(worst[1] / a.soHS) } : null;
+    return {
+      cauHoiGocId: id,
+      soHS: a.soHS,
+      tiLeDung: a.max ? round4(a.got / a.max) : 0,
+      doPhanBiet: n >= 6 && a.topMax && a.botMax ? round4(a.topGot / a.topMax - a.botGot / a.botMax) : null,
+      phoBienSai,
+      nghiNhamChung: !!phoBienSai && phoBienSai.tyLe >= nguongNham,
+    };
+  });
+  const theoBai: ThongKeBai[] = [...baiAcc.entries()]
+    .map(([lessonId, b]) => ({ lessonId, lessonTitle: b.title, tiLeDung: b.max ? round4(b.got / b.max) : 0, soCau: b.ids.size }))
+    .sort((a, b) => a.tiLeDung - b.tiLeDung);
+
+  return {
+    soHS: n,
+    trungBinh: round2(tb),
+    trungVi: round2(trungVi),
+    doLechChuan: round2(sd),
+    cao: n ? round2(sorted[n - 1]) : 0,
+    thap: n ? round2(sorted[0]) : 0,
+    phoDiem,
+    xepLoai,
+    theoCau,
+    theoBai,
+  };
+}
+
+export interface DeXuatOnBuBai {
+  lessonId: string;
+  lessonTitle: string;
+  tiLeDung: number;
+  soCau: number;
+}
+
+/** Chia `soCau` câu ôn bù cho các bài có tỉ lệ đúng thấp (nhiều câu hơn cho bài yếu hơn), tổng luôn đúng bằng soCau. */
+export function deXuatDeOnBu(
+  theoBai: readonly ThongKeBai[],
+  opts: { soCau: number; nguongYeu?: number },
+): { baiYeu: DeXuatOnBuBai[]; khongCoBaiYeu: boolean } {
+  const nguong = opts.nguongYeu ?? 0.5;
+  const total = Math.max(0, Math.floor(opts.soCau));
+  const weak = theoBai.filter((b) => b.tiLeDung < nguong).sort((a, b) => a.tiLeDung - b.tiLeDung);
+  if (!weak.length || total === 0) return { baiYeu: [], khongCoBaiYeu: weak.length === 0 };
+  const chosen = weak.slice(0, total);
+  const weights = chosen.map((b) => Math.max(0.05, 1 - b.tiLeDung));
+  const base = chosen.map(() => 1);
+  let left = total - chosen.length;
+  const sumW = weights.reduce((a, b) => a + b, 0);
+  const quota = weights.map((w) => (w / sumW) * left);
+  const floor = quota.map(Math.floor);
+  floor.forEach((f, i) => { base[i] += f; });
+  left -= floor.reduce((a, b) => a + b, 0);
+  const rema = quota.map((q, i) => ({ i, r: q - Math.floor(q) })).sort((a, b) => b.r - a.r || a.i - b.i);
+  for (let k = 0; k < left; k++) base[rema[k].i]++;
+  return {
+    baiYeu: chosen.map((b, i) => ({ lessonId: b.lessonId, lessonTitle: b.lessonTitle, tiLeDung: b.tiLeDung, soCau: base[i] })),
+    khongCoBaiYeu: false,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Xuất bảng điểm
+// ----------------------------------------------------------------------------
+
+function csvCell(v: string | number, delimiter: string, decimalComma: boolean): string {
+  let s = typeof v === 'number' ? String(v) : v;
+  if (typeof v === 'number' && decimalComma) s = s.replace('.', ',');
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (s.includes(delimiter) || /["\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+export function bangDiemCsv(
+  daCham: readonly HocSinhDaCham[],
+  opts: { delimiter?: ';' | ',' | '\t'; decimalComma?: boolean; bom?: boolean; chiTietTungCau?: boolean } = {},
+): string {
+  const delimiter = opts.delimiter ?? ';';
+  const decimalComma = opts.decimalComma ?? delimiter !== ',';
+  const maxCau = Math.max(0, ...daCham.map((h) => h.chiTiet.length));
+  const head = ['STT', 'Họ và tên', 'Mã đề', 'Tổng điểm', 'Phần I', 'Phần II', 'Phần III', 'Phần IV'];
+  if (opts.chiTietTungCau) for (let i = 1; i <= maxCau; i++) head.push(`Câu ${i}`);
+  const rows = [head.map((h) => csvCell(h, delimiter, decimalComma)).join(delimiter)];
+  daCham.forEach((h, i) => {
+    const cells: Array<string | number> = [
+      h.stt ?? i + 1, h.hoTen, h.maDe, h.tong,
+      h.theoDang.nhieu_lua_chon, h.theoDang.dung_sai, h.theoDang.tra_loi_ngan, h.theoDang.tu_luan,
+    ];
+    if (opts.chiTietTungCau) for (let k = 0; k < maxCau; k++) cells.push(h.chiTiet[k]?.diem ?? '');
+    rows.push(cells.map((c) => csvCell(c, delimiter, decimalComma)).join(delimiter));
+  });
+  return (opts.bom === false ? '' : '\uFEFF') + rows.join('\r\n') + '\r\n';
+}
+```
+
+=== TỆP: src/utils/gradingStats.test.ts ===
+```ts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  bangDiemCsv,
+  chamBai,
+  chamLop,
+  chamMotCau,
+  deXuatDeOnBu,
+  khoaTuMaDe,
+  parseDanhSachLop,
+  parseNhapNhanh,
+  soKhopTraLoiNgan,
+  thongKeLop,
+  type BaiLamHocSinh,
+  type CauDapAn,
+  type KhoaMaDe,
+  type TraLoiHocSinh,
+} from './gradingStats.ts';
+import type { MaDeDaTron } from '../types/exam.ts';
+
+const DS_KEY = 'a-Đúng, b-Sai, c-Đúng, d-Sai';
+const dsq = (dapAn = DS_KEY, diemToiDa = 1): CauDapAn => ({ cauHoiGocId: 'ds', dang: 'dung_sai', dapAn, diemToiDa });
+
+test('trắc nghiệm: đúng, sai, bỏ trống và các cách ghi chữ cái', () => {
+  const q: CauDapAn = { cauHoiGocId: 'q', dang: 'nhieu_lua_chon', dapAn: 'C', diemToiDa: 0.25 };
+  assert.equal(chamMotCau(q, 'C').diem, 0.25);
+  assert.equal(chamMotCau(q, 'c').trangThai, 'dung');
+  assert.equal(chamMotCau(q, 'Chọn C').trangThai, 'dung');
+  assert.deepEqual(chamMotCau(q, 'B'), { cauHoiGocId: 'q', diemToiDa: 0.25, diem: 0, trangThai: 'sai', chon: 'B' });
+  assert.equal(chamMotCau(q, null).trangThai, 'bo_trong');
+  assert.equal(chamMotCau(q, '  ').trangThai, 'bo_trong');
+  assert.equal(chamMotCau(q, 'Z').trangThai, 'sai');
+});
+
+test('Đúng/Sai: 1 ý 0,1; 2 ý 0,25; 3 ý 0,5; 4 ý 1 điểm', () => {
+  const q = dsq();
+  const diem = (a: string) => chamMotCau(q, a).diem;
+  assert.equal(diem('ĐSĐS'), 1);
+  assert.equal(diem('ĐSĐĐ'), 0.5);
+  assert.equal(diem('ĐSSĐ'), 0.25);
+  assert.equal(diem('SSĐS'), 0.5);
+  assert.equal(diem('ĐĐSĐ'), 0.1);
+  assert.equal(diem('SĐSĐ'), 0);
+  assert.equal(chamMotCau(q, 'ĐSSĐ').trangThai, 'mot_phan');
+  assert.equal(chamMotCau(q, 'SĐSĐ').trangThai, 'sai');
+  assert.equal(chamMotCau(q, 'ĐSĐS').trangThai, 'dung');
+});
+
+test('Đúng/Sai: nhận nhiều cách viết, ý bỏ trống tính là sai, điểm tối đa khác 1', () => {
+  const q = dsq();
+  for (const a of ['DSDS', 'dsds', 'TFTF', '1010', 'Đ S Đ S', DS_KEY]) assert.equal(chamMotCau(q, a).diem, 1, a);
+  assert.equal(chamMotCau(q, 'ĐS-S').diem, 0.5);
+  assert.equal(chamMotCau(dsq(DS_KEY, 2), 'ĐSĐĐ').diem, 1);
+  assert.equal(chamMotCau(dsq(DS_KEY, 0.5), 'ĐSĐĐ').diem, 0.25);
+});
+
+test('trả lời ngắn: so khớp số với dấu phẩy/chấm và số 0 thừa', () => {
+  assert.ok(soKhopTraLoiNgan('12,5', '12.5'));
+  assert.ok(soKhopTraLoiNgan('12,5', ' 12,50 '));
+  assert.ok(soKhopTraLoiNgan('-3', '-3,0'));
+  assert.ok(!soKhopTraLoiNgan('12,5', '12,6'));
+  assert.ok(!soKhopTraLoiNgan('12,5', '12'));
+  assert.ok(soKhopTraLoiNgan('12,5', '12,6', 0.1 + 1e-9));
+  assert.ok(soKhopTraLoiNgan('abc', 'ABC'));
+  assert.ok(!soKhopTraLoiNgan('', ''));
+  const q: CauDapAn = { cauHoiGocId: 't', dang: 'tra_loi_ngan', dapAn: '0,25', diemToiDa: 0.5 };
+  assert.equal(chamMotCau(q, '0.25').diem, 0.5);
+  assert.equal(chamMotCau(q, '0,3').diem, 0);
+  assert.equal(chamMotCau(q, '0,3', { dungSaiTraLoiNgan: 0.05 }).diem, 0.5);
+});
+
+test('tự luận: điểm nhập tay, giới hạn trong [0, tối đa]', () => {
+  const q: CauDapAn = { cauHoiGocId: 'tl', dang: 'tu_luan', dapAn: '', diemToiDa: 2 };
+  assert.equal(chamMotCau(q, 1.5).diem, 1.5);
+  assert.equal(chamMotCau(q, '1,25').diem, 1.25);
+  assert.equal(chamMotCau(q, 5).diem, 2);
+  assert.equal(chamMotCau(q, -1).diem, 0);
+  assert.equal(chamMotCau(q, 'abc').diem, 0);
+  assert.equal(chamMotCau(q, null).trangThai, 'bo_trong');
+  assert.equal(chamMotCau(q, 2).trangThai, 'dung');
+  assert.equal(chamMotCau(q, 0.5).trangThai, 'mot_phan');
+});
+
+// ---------- Kịch bản lớp 8 học sinh, 2 mã đề ----------
+const letters = 'ABCD';
+function khoaMc(dapAns: string[], q1Options: string[]): CauDapAn[] {
+  return dapAns.map((d, i) => ({
+    cauHoiGocId: `q${i + 1}`,
+    dang: 'nhieu_lua_chon' as const,
+    dapAn: d,
+    diemToiDa: 1,
+    lessonId: i < 2 ? 'b1' : 'b2',
+    lessonTitle: i < 2 ? 'Bài 1' : 'Bài 2',
+    phuongAn: i === 0 ? q1Options : ['p', 'q', 'r', 's'],
+  }));
+}
+function tail(): CauDapAn[] {
+  return [
+    { cauHoiGocId: 'ds1', dang: 'dung_sai', dapAn: DS_KEY, diemToiDa: 1, lessonId: 'b3', lessonTitle: 'Bài 3' },
+    { cauHoiGocId: 'ds2', dang: 'dung_sai', dapAn: 'a-Sai, b-Sai, c-Đúng, d-Đúng', diemToiDa: 1, lessonId: 'b3', lessonTitle: 'Bài 3' },
+    { cauHoiGocId: 'tln1', dang: 'tra_loi_ngan', dapAn: '12,5', diemToiDa: 1, lessonId: 'b3', lessonTitle: 'Bài 3' },
+    { cauHoiGocId: 'tln2', dang: 'tra_loi_ngan', dapAn: '-3', diemToiDa: 1, lessonId: 'b3', lessonTitle: 'Bài 3' },
+    { cauHoiGocId: 'tl', dang: 'tu_luan', dapAn: '', diemToiDa: 2, lessonId: 'b3', lessonTitle: 'Bài 3' },
+  ];
+}
+const K101: KhoaMaDe = { maDe: '101', cauHoi: [...khoaMc(['A', 'B', 'C', 'D'], ['2 s', '4 s', '6 s', '8 s']), ...tail()] };
+const K102: KhoaMaDe = { maDe: '102', cauHoi: [...khoaMc(['B', 'C', 'D', 'A'], ['4 s', '2 s', '8 s', '6 s']), ...tail()] };
+
+function lam(khoa: KhoaMaDe, hoTen: string, wrong: number, tl: number): BaiLamHocSinh {
+  const mc: TraLoiHocSinh[] = khoa.cauHoi.slice(0, 4).map((q, i) => {
+    if (i >= wrong) return q.dapAn;
+    if (i === 0) return String.fromCharCode(65 + (q.phuongAn ?? []).indexOf('4 s'));
+    return letters[(letters.indexOf(q.dapAn) + 1) % 4];
+  });
+  return { hoTen, maDe: khoa.maDe, traLoi: [...mc, 'ĐSĐS', 'SSĐĐ', '12,5', '-3', tl] };
+}
+const LOP: BaiLamHocSinh[] = [
+  lam(K101, 'HS1', 0, 2), lam(K102, 'HS2', 0, 2), lam(K101, 'HS3', 1, 2), lam(K102, 'HS4', 1, 1),
+  lam(K101, 'HS5', 2, 1), lam(K102, 'HS6', 2, 0), lam(K101, 'HS7', 3, 0), lam(K102, 'HS8', 4, 0),
+];
+
+test('chấm một bài: tổng, điểm theo phần và điểm tối đa', () => {
+  const r = chamBai(K101, LOP[3 - 1]);
+  assert.equal(r.tong, 9);
+  assert.equal(r.diemToiDa, 10);
+  assert.deepEqual(r.theoDang, { nhieu_lua_chon: 3, dung_sai: 2, tra_loi_ngan: 2, tu_luan: 2 });
+});
+
+test('chấm lớp: báo lỗi mã đề không tồn tại thay vì bỏ qua âm thầm', () => {
+  const { daCham, loi } = chamLop([K101], [LOP[0], LOP[1]]);
+  assert.equal(daCham.length, 1);
+  assert.deepEqual(loi, ['HS2: không có mã đề "102".']);
+});
+
+test('thống kê lớp khớp tính tay', () => {
+  const { daCham, loi } = chamLop([K101, K102], LOP);
+  assert.deepEqual(loi, []);
+  assert.deepEqual(daCham.map((h) => h.tong), [10, 10, 9, 8, 7, 6, 5, 4]);
+  const t = thongKeLop(daCham, [K101, K102]);
+  assert.equal(t.soHS, 8);
+  assert.equal(t.trungBinh, 7.38);
+  assert.equal(t.trungVi, 7.5);
+  const mean = 59 / 8;
+  const sd = Math.sqrt([10, 10, 9, 8, 7, 6, 5, 4].reduce((s, x) => s + (x - mean) ** 2, 0) / 8);
+  assert.equal(t.doLechChuan, Math.round(sd * 100) / 100);
+  assert.equal(t.cao, 10);
+  assert.equal(t.thap, 4);
+  assert.deepEqual(t.phoDiem.map((b) => b.soHS), [0, 0, 0, 0, 1, 1, 1, 1, 1, 3]);
+  assert.equal(t.phoDiem.reduce((s, b) => s + b.soHS, 0), 8);
+  assert.deepEqual(
+    [t.xepLoai.gioi.soHS, t.xepLoai.kha.soHS, t.xepLoai.trungBinh.soHS, t.xepLoai.yeu.soHS],
+    [4, 1, 2, 1],
+  );
+  assert.equal(t.xepLoai.gioi.phanTram, 50);
+});
+
+test('thống kê theo câu: tỉ lệ đúng, độ phân biệt, nhầm chung gộp qua các mã đề đã trộn', () => {
+  const { daCham } = chamLop([K101, K102], LOP);
+  const t = thongKeLop(daCham, [K101, K102]);
+  const q = (id: string) => t.theoCau.find((c) => c.cauHoiGocId === id)!;
+  assert.equal(q('q1').tiLeDung, 0.25);
+  assert.equal(q('q1').doPhanBiet, 1);
+  assert.deepEqual(q('q1').phoBienSai, { nhan: '4 s', soHS: 6, tyLe: 0.75 });
+  assert.equal(q('q1').nghiNhamChung, true);
+  assert.equal(q('q4').tiLeDung, 0.875);
+  assert.equal(q('ds1').tiLeDung, 1);
+  assert.equal(q('tl').tiLeDung, 0.5);
+  assert.equal(q('ds1').phoBienSai, null);
+  assert.equal(q('q4').nghiNhamChung, false);
+});
+
+test('thống kê theo bài và sắp xếp từ yếu đến mạnh', () => {
+  const { daCham } = chamLop([K101, K102], LOP);
+  const t = thongKeLop(daCham, [K101, K102]);
+  assert.deepEqual(
+    t.theoBai.map((b) => [b.lessonId, b.tiLeDung, b.soCau]),
+    [['b1', 0.375, 2], ['b2', 0.8125, 2], ['b3', 0.8333, 5]],
+  );
+});
+
+test('độ phân biệt là null khi lớp quá nhỏ; lớp rỗng không lỗi', () => {
+  const { daCham } = chamLop([K101, K102], LOP.slice(0, 4));
+  assert.equal(thongKeLop(daCham, [K101, K102]).theoCau[0].doPhanBiet, null);
+  const empty = thongKeLop([], []);
+  assert.equal(empty.soHS, 0);
+  assert.equal(empty.trungBinh, 0);
+  assert.deepEqual(empty.theoCau, []);
+});
+
+test('ngưỡng xếp loại chỉnh được và quy về thang 10', () => {
+  const { daCham } = chamLop([K101, K102], LOP);
+  const t = thongKeLop(daCham, [K101, K102], { nguong: { gioi: 9, kha: 7, trungBinh: 5 } });
+  assert.deepEqual(
+    [t.xepLoai.gioi.soHS, t.xepLoai.kha.soHS, t.xepLoai.trungBinh.soHS, t.xepLoai.yeu.soHS],
+    [3, 2, 2, 1],
+  );
+});
+
+test('đề ôn bù: tổng đúng bằng số câu, bài yếu hơn nhiều câu hơn, mỗi bài yếu có ít nhất 1', () => {
+  const theoBai = [
+    { lessonId: 'a', lessonTitle: 'A', tiLeDung: 0.2, soCau: 4 },
+    { lessonId: 'b', lessonTitle: 'B', tiLeDung: 0.4, soCau: 4 },
+    { lessonId: 'c', lessonTitle: 'C', tiLeDung: 0.45, soCau: 4 },
+    { lessonId: 'd', lessonTitle: 'D', tiLeDung: 0.9, soCau: 4 },
+  ];
+  const r = deXuatDeOnBu(theoBai, { soCau: 10 });
+  assert.equal(r.khongCoBaiYeu, false);
+  assert.deepEqual(r.baiYeu.map((b) => b.lessonId), ['a', 'b', 'c']);
+  assert.equal(r.baiYeu.reduce((s, b) => s + b.soCau, 0), 10);
+  assert.ok(r.baiYeu.every((b) => b.soCau >= 1));
+  assert.ok(r.baiYeu[0].soCau >= r.baiYeu[1].soCau && r.baiYeu[1].soCau >= r.baiYeu[2].soCau);
+  for (const k of [1, 2, 3, 7, 25]) assert.equal(deXuatDeOnBu(theoBai, { soCau: k }).baiYeu.reduce((s, b) => s + b.soCau, 0), k);
+  const few = deXuatDeOnBu(theoBai, { soCau: 2 });
+  assert.deepEqual(few.baiYeu.map((b) => b.lessonId), ['a', 'b']);
+  assert.deepEqual(deXuatDeOnBu(theoBai.map((b) => ({ ...b, tiLeDung: 0.8 })), { soCau: 5 }), { baiYeu: [], khongCoBaiYeu: true });
+});
+
+test('nhập nhanh: ba phần trắc nghiệm, Đúng/Sai, trả lời ngắn', () => {
+  const cau = { nhieu_lua_chon: 4, dung_sai: 2, tra_loi_ngan: 2, tu_luan: 0 };
+  const r = parseNhapNhanh('ABCD | ĐSĐS SSĐĐ | 12,5 -3', cau);
+  assert.deepEqual(r.canhBao, []);
+  assert.deepEqual(r.traLoi, ['A', 'B', 'C', 'D', 'ĐSĐS', 'SSĐĐ', '12,5', '-3']);
+  const lien = parseNhapNhanh('abcd/đsđsssđđ/12.5;-3', cau);
+  assert.deepEqual(lien.traLoi, ['A', 'B', 'C', 'D', 'ĐSĐS', 'SSĐĐ', '12.5', '-3']);
+  const dong = parseNhapNhanh('ABCD\nĐSĐS SSĐĐ\n12,5 -3\n', cau);
+  assert.deepEqual(dong.traLoi, r.traLoi);
+});
+
+test('nhập nhanh: bỏ trống, thiếu, dư và ký tự lạ có cảnh báo, độ dài luôn đúng', () => {
+  const cau = { nhieu_lua_chon: 4, dung_sai: 1, tra_loi_ngan: 2, tu_luan: 1 };
+  const r = parseNhapNhanh('A-C | ĐS | 5 ? | 1,5', cau);
+  assert.deepEqual(r.traLoi, ['A', null, 'C', null, null, '5', null, '1,5']);
+  assert.ok(r.canhBao.some((w) => w.includes('Đúng/Sai')));
+  const du = parseNhapNhanh('ABCDE | ĐSĐS | 1 2 3 | 2', cau);
+  assert.equal(du.traLoi.length, 8);
+  assert.ok(du.canhBao.length >= 2);
+  const la = parseNhapNhanh('AXCD | ĐSĐS | 1 2 | 2', cau);
+  assert.equal(la.traLoi[1], null);
+  assert.ok(la.canhBao.some((w) => w.includes('"X"')));
+  const thieuPhan = parseNhapNhanh('ABCD', cau);
+  assert.equal(thieuPhan.traLoi.length, 8);
+  assert.ok(thieuPhan.canhBao.some((w) => w.includes('phần')));
+});
+
+test('nhập nhanh chỉ có trắc nghiệm: dấu cách và xuống dòng được bỏ qua', () => {
+  const r = parseNhapNhanh('ABCD\nDCBA', { nhieu_lua_chon: 8, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 });
+  assert.deepEqual(r.traLoi, [...'ABCDDCBA']);
+  assert.deepEqual(r.canhBao, []);
+});
+
+test('nhập nhanh rồi chấm: kết quả khớp bài làm dựng sẵn', () => {
+  const cau = { nhieu_lua_chon: 4, dung_sai: 2, tra_loi_ngan: 2, tu_luan: 1 };
+  const { traLoi } = parseNhapNhanh('ABCD | ĐSĐS SSĐĐ | 12,5 -3 | 2', cau);
+  assert.equal(chamBai(K101, { hoTen: 'x', maDe: '101', traLoi }).tong, 10);
+});
+
+test('danh sách lớp dán từ Excel: có STT, không STT, tiêu đề và trùng tên', () => {
+  const r = parseDanhSachLop('STT\tHọ và tên\n1\tNguyễn Văn An\n2\t  Trần   Thị Bình \n\n3\tNguyễn Văn An\n');
+  assert.deepEqual(r.hocSinh, [
+    { stt: 1, hoTen: 'Nguyễn Văn An' },
+    { stt: 2, hoTen: 'Trần Thị Bình' },
+    { stt: 3, hoTen: 'Nguyễn Văn An' },
+  ]);
+  assert.deepEqual(r.canhBao, ['Trùng tên: Nguyễn Văn An']);
+  const b = parseDanhSachLop('Lê Văn C\nPhạm Thị D');
+  assert.deepEqual(b.hocSinh, [{ stt: 1, hoTen: 'Lê Văn C' }, { stt: 2, hoTen: 'Phạm Thị D' }]);
+  const c = parseDanhSachLop('1. Hoàng E\n2) Vũ F');
+  assert.deepEqual(c.hocSinh.map((h) => h.hoTen), ['Hoàng E', 'Vũ F']);
+  const nfd = parseDanhSachLop('Nguye\u0302\u0303n A');
+  assert.equal(nfd.hocSinh[0].hoTen, 'Nguy\u1ec5n A');
+});
+
+test('CSV: BOM, dấu chấm phẩy, số thập phân dấu phẩy, trích dẫn và chống chèn công thức', () => {
+  const { daCham } = chamLop([K101, K102], [lam(K101, 'Lê "Bé", An', 1, 1.5), lam(K102, '=HYPERLINK("x")', 0, 2)]);
+  const csv = bangDiemCsv(daCham);
+  assert.ok(csv.startsWith('\uFEFF'));
+  const lines = csv.trim().split('\r\n');
+  assert.equal(lines[0].replace('\uFEFF', ''), 'STT;Họ và tên;Mã đề;Tổng điểm;Phần I;Phần II;Phần III;Phần IV');
+  assert.equal(lines[1], '1;"Lê ""Bé"", An";101;8,5;3;2;2;1,5');
+  assert.equal(lines[2], `2;"'=HYPERLINK(""x"")";102;10;4;2;2;2`);
+  const dot = bangDiemCsv(daCham, { delimiter: ',', bom: false, chiTietTungCau: true });
+  assert.ok(!dot.startsWith('\uFEFF'));
+  const d = dot.trim().split('\r\n');
+  assert.ok(d[0].endsWith('Câu 9'));
+  assert.ok(d[1].includes(',8.5,'));
+});
+
+test('khoaTuMaDe chuyển đúng từ cấu trúc mã đề của app', () => {
+  const m = {
+    maDe: '103', tongCau: 1, tongDiem: 1, phan: [],
+    tatCaCauHoi: [{ thuTu: 1, thuTuTrongPhan: 1, cauHoiGocId: 'g1', dang: 'nhieu_lua_chon', mucDo: 'Nhận biết', noiDung: 'x', phuongAn: ['a', 'b', 'c', 'd'], dapAn: 'B', loiGiai: '', hinh: null, diemToiDa: 0.25, duocGhim: false, lessonId: 'L1', lessonTitle: 'Bài 1' }],
+  } as unknown as MaDeDaTron;
+  assert.deepEqual(khoaTuMaDe(m), {
+    maDe: '103',
+    cauHoi: [{ cauHoiGocId: 'g1', dang: 'nhieu_lua_chon', dapAn: 'B', diemToiDa: 0.25, lessonId: 'L1', lessonTitle: 'Bài 1', phuongAn: ['a', 'b', 'c', 'd'] }],
+  });
+});
+```
+
+PHẦN 2 – GIAO DIỆN: tab 'Chấm điểm & thống kê' (hiện khi đã trộn mã đề)
+1) Chuẩn bị khóa: từ các mã đề đã trộn, tạo danh sách khóa bằng khoaTuMaDe(maDe) cho từng mã.
+2) Danh sách lớp: ô dán từ Excel (cột STT, Họ và tên) → parseDanhSachLop; hiện cảnh báo trùng tên; cho thêm, sửa, xóa từng học sinh.
+3) Nhập bài làm: mỗi học sinh một dòng; chọn mã đề; ô nhập nhanh theo đúng định dạng của parseNhapNhanh (hiển thị ví dụ ngay dưới ô, và soCau theo dạng lấy từ cấu trúc đề). Hiện cảnh báo ngay khi gõ (canhBao). Chế độ 'nhập tốc độ': bàn phím lớn A B C D Đ S, Enter chuyển học sinh kế tiếp; trên điện thoại dùng bàn phím ảo của app, không bật bàn phím hệ thống. Điểm tự luận nhập tay cho từng học sinh (ô số, nhận dấu phẩy).
+4) Chấm: chamLop(khoaList, baiLam) → bảng kết quả (STT, họ tên, mã đề, tổng điểm, điểm từng phần), bấm vào học sinh để xem từng câu đúng/sai/một phần/bỏ trống. Hiện danh sách loi (ví dụ mã đề không tồn tại) ngay trên bảng.
+5) Thống kê: thongKeLop → các số trung bình, trung vị, độ lệch chuẩn, cao nhất, thấp nhất; biểu đồ phổ điểm (10 cột, SVG thuần); tỉ lệ Giỏi–Khá–Trung bình–Yếu; bảng theo câu (cauHoiGocId, tiLeDung tô màu: dưới 0,4 đỏ, 0,4–0,7 vàng, trên 0,7 xanh; doPhanBiet; phoBienSai.nhan kèm tỉ lệ; câu nghiNhamChung gắn nhãn 'Nhiều em nhầm chung'); bảng theo bài (theoBai, sắp từ yếu đến mạnh).
+6) 'Tạo đề ôn bù': ô nhập số câu (mặc định 10) → deXuatDeOnBu(theoBai, {soCau}) → hiện bảng 'Bài – tỉ lệ đúng – số câu ôn'; nút 'Soạn đề ôn' chuyển sang quy trình soạn câu hỏi hiện có với các bài và số câu đã điền sẵn (dùng lại đường ống soạn/ma trận cũ, không viết mới). Nếu khongCoBaiYeu thì báo 'Lớp làm tốt, chưa có bài nào yếu'.
+7) Phiếu trả lời: nút 'In phiếu trả lời' tạo trang A4 in được (CSS @media print) theo cấu trúc đề (Phần I ô tròn A–D; Phần II hai ô Đúng/Sai cho mỗi ý a–d; Phần III bốn cột chữ số kèm dấu - và dấu phẩy; Phần IV khung viết), có ô mã đề, họ tên, lớp.
+8) Xuất: bangDiemCsv(daCham, {chiTietTungCau: true/false theo tùy chọn}) tải về dạng .csv (mặc định dấu chấm phẩy và số thập phân dấu phẩy để mở đúng trong Excel tiếng Việt; có tùy chọn dấu phẩy).
+Nghiệm thu: nhập 10 học sinh mẫu cho đề 4 mã thì bảng điểm và thống kê khớp với tính tay; phiếu in ra có đủ các phần đúng số câu của đề; tải CSV mở bằng Excel không lỗi tiếng Việt.

@@ -37,10 +37,12 @@ import {
 import { findLessonById } from './curriculumCatalog.ts';
 import {
   DEFAULT_EXAM_STYLE_PREFS,
+  MATH_SEGMENT_RE,
   buildExamPreambleFromPrefs,
   buildExamTexFromTemplate,
   convertQuestionsToExamData,
   convertShuffledExamToExamData,
+  escapeLatexProseSegment,
   type ExamExportStylePrefs,
 } from './examTemplateAdapter.ts';
 
@@ -281,15 +283,15 @@ export function taoPhanMoDauLaTeX(detected: DetectedPackagesResult): string {
 }
 
 /**
- * Escapes prose-only LaTeX special chars (%, &, #, _) while preserving math mode
- * ($...$, $$...$$, \(...\), \[...\]) intact.
+ * Escapes prose-only LaTeX special chars (%, &, #, _, stray $) and safely wraps
+ * bare superscripts (e.g. m/s^2) while preserving math mode ($...$, $$...$$,
+ * \(...\), \[...\]) intact.
  */
 export function chuanHoaTextLaTeX(raw: string): string {
   const text = String(raw || '').trim();
   if (!text) return '';
 
-  const mathOrCmdRegex = /(\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g;
-  const parts = text.split(mathOrCmdRegex);
+  const parts = text.split(MATH_SEGMENT_RE);
 
   return parts
     .map((part, idx) => {
@@ -297,12 +299,7 @@ export function chuanHoaTextLaTeX(raw: string): string {
         // Inside math delimiters — keep verbatim
         return part;
       }
-      return part
-        .replace(/(?<!\\)%/g, '\\%')
-        .replace(/(?<!\\)&/g, '\\&')
-        .replace(/(?<!\\)#/g, '\\#')
-        .replace(/(?<!\\)_/g, '\\_')
-        .replace(/\r?\n/g, ' \\par\n');
+      return escapeLatexProseSegment(part).replace(/\r?\n/g, ' \\par\n');
     })
     .join('');
 }

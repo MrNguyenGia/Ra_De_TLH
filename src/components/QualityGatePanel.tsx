@@ -26,6 +26,11 @@ import {
   type VerifyModelId,
 } from '../utils/qualityGateClient.ts';
 
+import {
+  NHAN_LOAI_RED_TEAM,
+  type PhatHienRedTeam,
+} from '../utils/redTeam.ts';
+
 interface QualityGatePanelProps {
   questions: CauHoi[];
   report: KetQuaCongChatLuong;
@@ -39,6 +44,12 @@ interface QualityGatePanelProps {
   onRunGate: () => void;
   onRunUnverifiedOnly?: () => void;
   onBalanceAnswers?: () => void;
+  onRunRedTeam?: () => void;
+  isRunningRedTeam?: boolean;
+  hasRunRedTeam?: boolean;
+  redTeamError?: string | null;
+  redTeamFindings?: PhatHienRedTeam[];
+  onDismissRedTeam?: (cauId: string, idx: number) => void;
   compact?: boolean;
 }
 
@@ -74,6 +85,12 @@ export function QualityGatePanel({
   onRunGate,
   onRunUnverifiedOnly,
   onBalanceAnswers,
+  onRunRedTeam,
+  isRunningRedTeam = false,
+  hasRunRedTeam = false,
+  redTeamError = null,
+  redTeamFindings = [],
+  onDismissRedTeam,
   compact = false,
 }: QualityGatePanelProps) {
   const [expanded, setExpanded] = useState(report.soDo > 0);
@@ -101,6 +118,12 @@ export function QualityGatePanel({
   });
   const [templateSavedNotice, setTemplateSavedNotice] = useState<string | null>(null);
   const showDetails = expanded || report.soDo > 0;
+
+  const questionIndexMap = useMemo(() => {
+    const m = new Map<string, number>();
+    questions.forEach((q, idx) => m.set(q.id, idx + 1));
+    return m;
+  }, [questions]);
 
   if (questions.length === 0) return null;
 
@@ -144,28 +167,66 @@ export function QualityGatePanel({
     window.setTimeout(() => setTemplateSavedNotice(null), 2500);
   };
 
+  const allPassed =
+    report.soDo === 0 &&
+    report.soVang === 0 &&
+    !isRunning &&
+    !isRunningRedTeam &&
+    !gateError &&
+    !redTeamError &&
+    !hasRunRedTeam &&
+    redTeamFindings.length === 0 &&
+    !dailyQuotaMessage;
+
+  if (allPassed && !expanded) {
+    return (
+      <div
+        data-testid="quality-gate-panel"
+        className="surface-card border border-emerald-200 bg-ok-soft px-4 py-2.5"
+      >
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          aria-expanded={false}
+          className="flex w-full items-center justify-between gap-3 text-left text-sm font-semibold text-ok-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ok rounded-lg"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate tabular-nums">
+              Cổng kiểm tra: {report.soXanh} câu đạt
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold shrink-0">
+            Mở rộng
+            <ChevronDown className="w-4 h-4" aria-hidden="true" />
+          </span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="quality-gate-panel"
       className={`surface-card p-4 sm:p-5 space-y-3 border ${
         report.soDo > 0
-          ? 'border-rose-300 bg-rose-50/30'
+          ? 'border-rose-200 bg-bad-soft'
           : report.soVang > 0
-            ? 'border-amber-200 bg-amber-50/20'
-            : 'border-emerald-200 bg-emerald-50/20'
+            ? 'border-amber-200 bg-warn-soft'
+            : 'border-emerald-200 bg-ok-soft'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             {report.soDo > 0 ? (
-              <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" aria-hidden="true" />
+              <ShieldAlert className="w-5 h-5 text-bad-ink shrink-0" aria-hidden="true" />
             ) : report.soVang > 0 ? (
-              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" aria-hidden="true" />
+              <AlertTriangle className="w-5 h-5 text-warn-ink shrink-0" aria-hidden="true" />
             ) : (
-              <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="w-5 h-5 text-ok-hover shrink-0" aria-hidden="true" />
             )}
-            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+            <h2 className="text-sm sm:text-base font-bold text-ink">
               Cổng kiểm tra chất lượng ({report.tongCau} câu)
             </h2>
           </div>
@@ -173,21 +234,21 @@ export function QualityGatePanel({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span
               data-testid="quality-count-xanh"
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800 tabular-nums"
+              className="chip chip-ok"
             >
               <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
               Xanh (đạt): {report.soXanh}
             </span>
             <span
               data-testid="quality-count-vang"
-              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-900 tabular-nums"
+              className="chip chip-warn"
             >
               <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
               Vàng (cần xem): {report.soVang}
             </span>
             <span
               data-testid="quality-count-do"
-              className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 font-semibold text-rose-800 tabular-nums"
+              className="chip chip-bad"
             >
               <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
               Đỏ (lỗi): {report.soDo}
@@ -204,7 +265,7 @@ export function QualityGatePanel({
               onClick={() => setShowSettings((v) => !v)}
               className="btn-secondary px-2.5 py-2 text-xs cursor-pointer"
             >
-              <Settings2 className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+              <Settings2 className="w-3.5 h-3.5 text-ink-2" aria-hidden="true" />
               Cài đặt kiểm định
             </button>
           )}
@@ -215,7 +276,7 @@ export function QualityGatePanel({
               onClick={onBalanceAnswers}
               className="btn-secondary px-3 py-2 text-xs cursor-pointer"
             >
-              <Scale className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+              <Scale className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
               Cân bằng A–D
             </button>
           )}
@@ -225,10 +286,33 @@ export function QualityGatePanel({
               data-testid="reverify-unverified-btn"
               disabled={isRunning}
               onClick={onRunUnverifiedOnly}
-              className="btn-secondary px-3 py-2 text-xs cursor-pointer border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100"
+              className="btn-secondary px-3 py-2 text-xs cursor-pointer border-amber-300 bg-warn-soft text-warn-ink hover:bg-amber-100"
             >
-              <RefreshCw className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+              <RefreshCw className="w-3.5 h-3.5 text-warn-ink" aria-hidden="true" />
               Kiểm định lại các câu chưa kiểm định ({unverifiedCount})
+            </button>
+          )}
+          {onRunRedTeam && (
+            <button
+              type="button"
+              data-testid="run-red-team-btn"
+              disabled={isRunningRedTeam || isRunning}
+              onClick={onRunRedTeam}
+              className="btn-secondary px-3 py-2 text-xs cursor-pointer"
+            >
+              {isRunningRedTeam ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  Đang đọc soát…
+                </>
+              ) : (
+                <>
+                  <ShieldAlert className="w-3.5 h-3.5 text-warn-ink" aria-hidden="true" />
+                  {hasRunRedTeam
+                    ? 'Chạy lại đọc soát (1 lượt Gemini)'
+                    : 'Đọc soát bằng học sinh tinh ranh (1 lượt Gemini)'}
+                </>
+              )}
             </button>
           )}
           <button
@@ -236,7 +320,7 @@ export function QualityGatePanel({
             data-testid="run-quality-gate-btn"
             disabled={isRunning}
             onClick={onRunGate}
-            className="btn-primary px-3.5 py-2 text-xs cursor-pointer"
+            className="btn-secondary px-3.5 py-2 text-xs cursor-pointer"
           >
             {isRunning ? (
               <>
@@ -247,7 +331,7 @@ export function QualityGatePanel({
               </>
             ) : (
               <>
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                <Sparkles className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
                 Kiểm tra toàn đề (AI + mathjs)
               </>
             )}
@@ -567,6 +651,68 @@ export function QualityGatePanel({
         >
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
           <span>{gateError}</span>
+        </div>
+      )}
+
+      {redTeamError && (
+        <div
+          role="status"
+          data-testid="red-team-error"
+          className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
+          <span>Đọc soát học sinh tinh ranh: {redTeamError}</span>
+        </div>
+      )}
+
+      {hasRunRedTeam && !isRunningRedTeam && !redTeamError && (
+        <div
+          data-testid="red-team-results"
+          className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-ink">
+              Kết quả đọc soát học sinh tinh ranh ({redTeamFindings.length})
+            </span>
+          </div>
+          {redTeamFindings.length === 0 ? (
+            <p className="text-ok-hover font-medium">
+              Không phát hiện kẽ hở đáng kể nào trong đề.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {redTeamFindings.map((f, idx) => {
+                const stt = questionIndexMap.get(f.cauId);
+                return (
+                  <li
+                    key={`${f.cauId}-${f.loai}-${idx}`}
+                    className="py-2 flex flex-wrap items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-ink">
+                          {stt ? `Câu ${stt}` : f.cauId}
+                        </span>
+                        <span className="chip chip-warn">
+                          {NHAN_LOAI_RED_TEAM[f.loai]}
+                        </span>
+                      </div>
+                      <p className="text-ink-2 leading-relaxed">{f.moTa}</p>
+                    </div>
+                    {onDismissRedTeam && (
+                      <button
+                        type="button"
+                        onClick={() => onDismissRedTeam(f.cauId, idx)}
+                        className="btn-ghost px-2 py-1 text-[11px] shrink-0 cursor-pointer"
+                      >
+                        Bỏ qua
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       )}
 

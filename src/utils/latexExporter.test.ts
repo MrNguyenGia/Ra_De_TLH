@@ -58,6 +58,10 @@ test('chuanHoaTextLaTeX thoát ký tự đặc biệt ngoài chế độ toán n
   const input = 'Hiệu suất đạt 85% với $x_1 = \\frac{1}{2}$ và 100% $\\ce{H2SO4}$';
   const out = chuanHoaTextLaTeX(input);
   assert.equal(out, 'Hiệu suất đạt 85\\% với $x_1 = \\frac{1}{2}$ và 100\\% $\\ce{H2SO4}$');
+  assert.equal(
+    chuanHoaTextLaTeX('Lấy g = 10 m/s^2.\na) Tính gia tốc. Giá $5'),
+    'Lấy g = 10 m/s$^{2}$. \\par\na) Tính gia tốc. Giá \\$5',
+  );
 });
 
 test('xuatDanhSachCauHoiTexHoanChinh tạo file .tex hoàn chỉnh dùng ExamTemplate XeLaTeX', () => {
@@ -171,3 +175,71 @@ test('taoDuLieuFormOverleaf và taoZipDuAnLaTeX đóng gói đúng nhiều file 
 
   void taoPhanMoDauLaTeX;
 });
+
+test('xuất LaTeX tự bọc $...$ cho công thức trần ở phương án Câu 9 và Câu 10 (chống mất \\vec, lệch \\frac, lộ \\_)', () => {
+  // Câu 9: \vec và \frac thiếu $...$
+  assert.equal(chuanHoaTextLaTeX('\\vec{a} = \\frac{\\vec{F}}{m}.'), '$\\vec{a} = \\frac{\\vec{F}}{m}$.');
+  assert.equal(chuanHoaTextLaTeX('\\vec{a} = m\\vec{F}.'), '$\\vec{a} = m\\vec{F}$.');
+  assert.equal(chuanHoaTextLaTeX('\\vec{F} = m\\vec{a}.'), '$\\vec{F} = m\\vec{a}$.');
+
+  // Câu 10: F_ms và \mu_t / μ_t thiếu $...$
+  assert.equal(chuanHoaTextLaTeX('F_ms = \\mu_t N.'), '$F_{\\mathrm{ms}} = \\mu_t N$.');
+  assert.equal(chuanHoaTextLaTeX('F_ms = \\mu_t P.'), '$F_{\\mathrm{ms}} = \\mu_t P$.');
+  assert.equal(chuanHoaTextLaTeX('F_ms = \\frac{N}{\\mu_t}.'), '$F_{\\mathrm{ms}} = \\frac{N}{\\mu_t}$.');
+  assert.equal(chuanHoaTextLaTeX('F_ms = \\mu_t ma.'), '$F_{\\mathrm{ms}} = \\mu_t ma$.');
+  assert.equal(chuanHoaTextLaTeX('F_ms = μ_t N.'), '$F_{\\mathrm{ms}} = \\mu_t N$.');
+  assert.equal(chuanHoaTextLaTeX('F_ms = N/μ_t.'), '$F_{\\mathrm{ms}} = N/\\mu_t$.');
+
+  const q9: CauHoi = {
+    id: 'c9',
+    dang: 'nhieu_lua_chon',
+    mucDo: 'Nhận biết',
+    noiDung:
+      'Biểu thức của định luật II Newton liên hệ giữa gia tốc $\\vec{a}$ của vật, khối lượng $m$ và hợp lực $\\vec{F}$ tác dụng lên vật là',
+    phuongAn: [
+      '\\vec{a} = \\frac{\\vec{F}}{m}.',
+      '\\vec{a} = m\\vec{F}.',
+      '\\vec{F} = m\\vec{a}.',
+      '\\vec{a} = -\\frac{\\vec{F}}{m}.',
+    ],
+    dapAn: 'A',
+    loiGiai: 'Theo định luật II Newton: $\\vec{a} = \\frac{\\vec{F}}{m}$ hay $\\vec{F} = m\\vec{a}$.',
+    hinh: null,
+  };
+  const q10: CauHoi = {
+    id: 'c10',
+    dang: 'nhieu_lua_chon',
+    mucDo: 'Nhận biết',
+    noiDung: 'Công thức xác định độ lớn của lực ma sát trượt tác dụng lên vật chuyển động trên mặt phẳng ngang là',
+    phuongAn: [
+      'F_ms = \\mu_t N.',
+      'F_ms = \\mu_t P.',
+      'F_ms = \\frac{N}{\\mu_t}.',
+      'F_ms = \\mu_t ma.',
+    ],
+    dapAn: 'A',
+    loiGiai: 'Độ lớn lực ma sát trượt: F_ms = \\mu_t N.',
+    hinh: null,
+  };
+
+  const singleTex = xuatDanhSachCauHoiTexHoanChinh([q9, q10], 'ĐỀ VẬT LÍ 10');
+  assert.ok(singleTex.includes('$\\vec{a} = \\frac{\\vec{F}}{m}$.'));
+  assert.ok(singleTex.includes('$\\vec{a} = m\\vec{F}$.'));
+  assert.ok(singleTex.includes('$\\vec{F} = m\\vec{a}$.'));
+  assert.ok(singleTex.includes('$F_{\\mathrm{ms}} = \\mu_t N$.'));
+  assert.ok(singleTex.includes('$F_{\\mathrm{ms}} = \\mu_t P$.'));
+  assert.ok(singleTex.includes('$F_{\\mathrm{ms}} = \\frac{N}{\\mu_t}$.'));
+  assert.ok(singleTex.includes('$F_{\\mathrm{ms}} = \\mu_t ma$.'));
+  assert.ok(!singleTex.includes('F\\_ms'));
+  assert.ok(!singleTex.includes('\\mu\\_t'));
+
+  const bundle = taoBoFileLaTeXChoDanhSach([q9, q10], 'ĐỀ VẬT LÍ 10');
+  const deThi = bundle.find((f) => f.name === 'de-thi.tex')?.content || '';
+  const dapan = bundle.find((f) => f.name === 'dapan.tex')?.content || '';
+  assert.ok(deThi.includes('$\\vec{a} = \\frac{\\vec{F}}{m}$.'));
+  assert.ok(deThi.includes('$F_{\\mathrm{ms}} = \\frac{N}{\\mu_t}$.'));
+  assert.ok(!deThi.includes('F\\_ms'));
+  assert.ok(dapan.includes('$F_{\\mathrm{ms}} = \\mu_t N$.'));
+  assert.ok(!dapan.includes('F\\_ms'));
+});
+

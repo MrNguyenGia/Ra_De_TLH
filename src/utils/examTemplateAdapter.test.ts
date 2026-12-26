@@ -14,6 +14,7 @@ import {
   normalizeExamStylePrefs,
   parseTrueFalseItems,
   sanitizeLatexBodyText,
+  wrapBareLatexMath,
   type ExamMode,
 } from './examTemplateAdapter.ts';
 
@@ -108,6 +109,38 @@ test('formatDecimalCommasInMath converts decimals inside math only and keeps pro
   assert.equal(
     sanitizeLatexBodyText('Hiệu suất 85% của SỞ GD&ĐT cho $t = 2,5\\,\\mathrm{s}$'),
     'Hiệu suất 85\\% của SỞ GD\\&ĐT cho $t = 2{,}5\\,\\mathrm{s}$',
+  );
+});
+
+test('sanitizeLatexBodyText wraps bare exponents and escapes stray $ so Vietnamese lines never leak into math mode', () => {
+  const stem = [
+    'Một vật khối lượng m = 4 kg, hệ số ma sát mu = 0,25. Lấy g = 10 m/s^2.',
+    'a) Tính gia tốc chuyển động của vật.',
+    'b) Tính quãng đường vật đi được sau thời gian t = 3s.',
+  ].join('\n');
+  const outStem = sanitizeLatexBodyText(stem);
+  assert.equal(
+    outStem,
+    'Một vật khối lượng m = 4 kg, hệ số ma sát mu = 0,25. Lấy g = 10 m/s$^{2}$.\\\\ a) Tính gia tốc chuyển động của vật.\\\\ b) Tính quãng đường vật đi được sau thời gian t = 3s.',
+  );
+  // Idempotent when sanitized twice
+  assert.equal(sanitizeLatexBodyText(outStem), outStem);
+
+  const sol = [
+    'Thay vào (1): a = 2,5 (m/s^2).',
+    'b) Quãng đường vật đi được sau t = 3s:',
+    's = 0,5 * a * t^2 = 0,5 * 2,5 * 3^2 = 11,25 (m).',
+  ].join('\n');
+  const outSol = sanitizeLatexBodyText(sol);
+  assert.equal(
+    outSol,
+    'Thay vào (1): a = 2,5 (m/s$^{2}$).\\\\ b) Quãng đường vật đi được sau t = 3s:\\\\ s = 0,5 * a * t$^{2}$ = 0,5 * 2,5 * 3$^{2}$ = 11,25 (m).',
+  );
+
+  // Braced, negative, lone ^, prose _, and stray/escaped $
+  assert.equal(
+    sanitizeLatexBodyText('Đơn vị s^-1, 10^{-3}, x^{a_b}, F_ms, ký tự ^, giá 5\\$ và $x = 1$ và $chưa đóng'),
+    'Đơn vị s$^{-1}$, 10$^{-3}$, x$^{a_b}$, F\\_ms, ký tự \\textasciicircum{}, giá 5\\$ và $x = 1$ và \\$chưa đóng',
   );
 });
 
@@ -214,3 +247,63 @@ test('normalizeExamStylePrefs guards invalid localStorage data', () => {
   assert.equal(normalized.globalCols, 'auto');
   assert.equal(normalized.meta.soGD, 'SỞ GD&ĐT A & B');
 });
+
+test('wrapBareLatexMath and sanitizeLatexBodyText wrap bare physics/math formulas without splitting Vietnamese prose', () => {
+  // Câu 9 options: \vec + \frac without $...$
+  assert.equal(sanitizeLatexBodyText('\\vec{a} = \\frac{\\vec{F}}{m}.'), '$\\vec{a} = \\frac{\\vec{F}}{m}$.');
+  assert.equal(sanitizeLatexBodyText('\\vec{a} = m\\vec{F}.'), '$\\vec{a} = m\\vec{F}$.');
+  assert.equal(sanitizeLatexBodyText('\\vec{F} = m\\vec{a}.'), '$\\vec{F} = m\\vec{a}$.');
+  assert.equal(sanitizeLatexBodyText('\\vec{a} = 0,5\\vec{F}.'), '$\\vec{a} = 0{,}5\\vec{F}$.');
+  assert.equal(sanitizeLatexBodyText('\\vec a = \\frac{\\vec F}m.'), '$\\vec a = \\frac{\\vec F}m$.');
+
+  // Câu 10 options: F_ms + \mu_t / μ_t / \frac without $...$
+  assert.equal(sanitizeLatexBodyText('F_ms = \\mu_t N.'), '$F_{\\mathrm{ms}} = \\mu_t N$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = \\mu_t P.'), '$F_{\\mathrm{ms}} = \\mu_t P$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = \\frac{N}{\\mu_t}.'), '$F_{\\mathrm{ms}} = \\frac{N}{\\mu_t}$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = \\mu_t ma.'), '$F_{\\mathrm{ms}} = \\mu_t ma$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = μ_t N.'), '$F_{\\mathrm{ms}} = \\mu_t N$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = N/μ_t.'), '$F_{\\mathrm{ms}} = N/\\mu_t$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = N/\\mu_t.'), '$F_{\\mathrm{ms}} = N/\\mu_t$.');
+  assert.equal(sanitizeLatexBodyText('F_ms = k N.'), '$F_{\\mathrm{ms}} = k N$.');
+
+  // Mixed Vietnamese prose + bare formulas (must not split "với", must keep trailing punct & parens outside)
+  assert.equal(
+    sanitizeLatexBodyText('Một vật có s = \\frac{1}{2}at^2 với a = 0,5 m/s^2.'),
+    'Một vật có $s = \\frac{1}{2}at^2$ với a = 0,5 m/s$^{2}$.',
+  );
+  assert.equal(
+    sanitizeLatexBodyText('Độ lớn lực ma sát trượt là F_ms = \\mu_t N (với N là áp lực).'),
+    'Độ lớn lực ma sát trượt là $F_{\\mathrm{ms}} = \\mu_t N$ (với N là áp lực).',
+  );
+  assert.equal(
+    sanitizeLatexBodyText('Với \\alpha = 30^\\circ và \\mu = 0,2.'),
+    'Với $\\alpha = 30^\\circ$ và $\\mu = 0{,}2$.',
+  );
+  assert.equal(
+    sanitizeLatexBodyText('Với \\vec{F} = 0 thì \\vec{a} = 0.'),
+    'Với $\\vec{F} = 0$ thì $\\vec{a} = 0$.',
+  );
+  assert.equal(
+    sanitizeLatexBodyText('\\textbf{Lưu ý:} \\vec{a} = \\frac{\\vec{F}}{m}.'),
+    '\\textbf{Lưu ý:} $\\vec{a} = \\frac{\\vec{F}}{m}$.',
+  );
+  assert.equal(
+    sanitizeLatexBodyText('a) Vận tốc bằng v = v_0 + at.'),
+    'a) Vận tốc bằng $v = v_0 + at$.',
+  );
+  assert.equal(
+    sanitizeLatexBodyText('Cho lực $\\vec{F}$ thì \\vec{a} = \\frac{\\vec{F}}{m}.'),
+    'Cho lực $\\vec{F}$ thì $\\vec{a} = \\frac{\\vec{F}}{m}$.',
+  );
+
+  // TikZ environment must remain untouched
+  const tikz = '\\begin{tikzpicture}\\draw (0,0) -- (1,1) node {$\\vec{F}$};\\end{tikzpicture}';
+  assert.equal(wrapBareLatexMath(tikz), tikz);
+
+  // Idempotency
+  const sample = 'Công thức F_ms = \\mu_t N và \\vec{a} = \\frac{\\vec{F}}{m}.';
+  const once = sanitizeLatexBodyText(sample);
+  assert.equal(sanitizeLatexBodyText(once), once);
+  assert.equal(once, 'Công thức $F_{\\mathrm{ms}} = \\mu_t N$ và $\\vec{a} = \\frac{\\vec{F}}{m}$.');
+});
+

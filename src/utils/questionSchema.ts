@@ -22,6 +22,12 @@ import {
 } from '../types/exam.ts';
 import { chuanHoaTexPackages, lamSachMaTikZ } from './tikzHelpers.ts';
 import { findLessonById } from './curriculumCatalog.ts';
+import {
+  validateTemplate,
+  type ParametricTemplate,
+  type ParamSpec,
+} from './paramVariants.ts';
+import { chuanHoaSaiLam } from './misconceptions.ts';
 
 export const NHAN_DANG_CAU_HO: Record<DangCauHoi, string> = {
   nhieu_lua_chon: 'Nhiều lựa chọn',
@@ -433,6 +439,153 @@ export function kiemTraDanhSachCauHoiSauSinh(
   return errors;
 }
 
+export interface KetQuaChuanHoaParamTemplate {
+  template?: ParametricTemplate;
+  errors?: string[];
+  failed: boolean;
+}
+
+export function chuanHoaParamTemplate(raw: unknown): KetQuaChuanHoaParamTemplate {
+  if (raw == null) return { failed: false };
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === 'null' || trimmed === '{}') {
+      return { failed: false };
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return { failed: true, errors: ['Chuỗi JSON của mẫu tham số hóa không hợp lệ'] };
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { failed: false };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const hasAnySignal =
+    Boolean(obj.stemTemplate) ||
+    Boolean(obj.answerExpr) ||
+    (Array.isArray(obj.params) && obj.params.length > 0);
+  if (!hasAnySignal) return { failed: false };
+
+  const params: ParamSpec[] = Array.isArray(obj.params)
+    ? obj.params
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object' && !Array.isArray(p)))
+        .map((p) => {
+          const spec: ParamSpec = {
+            name: String(p.name ?? '').trim(),
+            min: Number(p.min),
+            max: Number(p.max),
+          };
+          if (p.step !== undefined && p.step !== null && p.step !== '') {
+            spec.step = Number(p.step);
+          }
+          if (p.decimals !== undefined && p.decimals !== null && p.decimals !== '') {
+            spec.decimals = Number(p.decimals);
+          }
+          return spec;
+        })
+    : [];
+
+  let figureBinding: Record<string, string | number> | undefined;
+  const rawBinding =
+    obj.figureBinding && typeof obj.figureBinding === 'object' && !Array.isArray(obj.figureBinding)
+      ? obj.figureBinding
+      : typeof obj.figureBindingJson === 'string' && obj.figureBindingJson.trim()
+        ? (() => {
+            try {
+              const b = JSON.parse(obj.figureBindingJson);
+              return b && typeof b === 'object' && !Array.isArray(b) ? b : null;
+            } catch {
+              return 'INVALID_JSON';
+            }
+          })()
+        : null;
+
+  if (rawBinding === 'INVALID_JSON') {
+    return { failed: true, errors: ['figureBindingJson không phải JSON hợp lệ'] };
+  }
+  if (rawBinding && typeof rawBinding === 'object') {
+    const cleanedBinding: Record<string, string | number> = {};
+    for (const [k, v] of Object.entries(rawBinding as Record<string, unknown>)) {
+      const key = k.trim();
+      if (!key) continue;
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        cleanedBinding[key] = v;
+      } else if (typeof v === 'string') {
+        cleanedBinding[key] = v;
+      }
+    }
+    if (Object.keys(cleanedBinding).length > 0) {
+      figureBinding = cleanedBinding;
+    }
+  }
+
+  const candidate: ParametricTemplate = {
+    dang: String(obj.dang ?? '').trim() as ParametricTemplate['dang'],
+    stemTemplate: typeof obj.stemTemplate === 'string' ? obj.stemTemplate : '',
+    params,
+    answerExpr: typeof obj.answerExpr === 'string' ? obj.answerExpr : '',
+    ...(Array.isArray(obj.constraints)
+      ? {
+          constraints: obj.constraints
+            .map((c) => String(c ?? '').trim())
+            .filter(Boolean),
+        }
+      : {}),
+    ...(obj.answerDecimals !== undefined &&
+    obj.answerDecimals !== null &&
+    obj.answerDecimals !== '' &&
+    Number.isFinite(Number(obj.answerDecimals))
+      ? { answerDecimals: Number(obj.answerDecimals) }
+      : {}),
+    ...(typeof obj.unit === 'string' && obj.unit.trim() ? { unit: obj.unit.trim() } : {}),
+    ...(Array.isArray(obj.distractors)
+      ? {
+          distractors: obj.distractors
+            .map((d) => String(d ?? '').trim())
+            .filter(Boolean),
+        }
+      : {}),
+    ...(typeof obj.optionTemplate === 'string' && obj.optionTemplate.trim()
+      ? { optionTemplate: obj.optionTemplate }
+      : {}),
+    ...(typeof obj.solutionTemplate === 'string' && obj.solutionTemplate.trim()
+      ? { solutionTemplate: obj.solutionTemplate }
+      : {}),
+    ...(figureBinding ? { figureBinding } : {}),
+    ...(obj.maxChars !== undefined &&
+    obj.maxChars !== null &&
+    obj.maxChars !== '' &&
+    Number.isFinite(Number(obj.maxChars))
+      ? { maxChars: Number(obj.maxChars) }
+      : {}),
+  };
+
+  const check = validateTemplate(candidate);
+  if (check.ok) {
+    return { template: candidate, failed: false };
+  }
+  return { failed: true, errors: check.errors };
+}
+
+function docDapAnAI(v: unknown): CauHoi['dapAnAI'] | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.giaTri !== 'string' || !o.giaTri.trim()) return undefined;
+  const muc = o.mucTinCay === 'cao' || o.mucTinCay === 'thap' ? o.mucTinCay : 'trung_binh';
+  return {
+    giaTri: o.giaTri.trim(),
+    mucTinCay: muc,
+    soLuotGiai: o.soLuotGiai === 2 ? 2 : 1,
+    khop: typeof o.khop === 'boolean' ? o.khop : null,
+    ...(typeof o.ghiChu === 'string' && o.ghiChu.trim() ? { ghiChu: o.ghiChu.trim().slice(0, 400) } : {}),
+    duyet: o.duyet === true,
+    thoiGian: typeof o.thoiGian === 'string' ? o.thoiGian : '',
+  };
+}
+
 export function chuanHoaDanhSachCauHoi(
   rawList: unknown,
   extraTemplates: MauHinh[] = [],
@@ -570,6 +723,17 @@ export function chuanHoaDanhSachCauHoi(
         : undefined;
     const lamTron = typeof obj.lamTron === 'boolean' ? obj.lamTron : undefined;
 
+    const paramResult = chuanHoaParamTemplate(obj.paramTemplate ?? obj.paramTemplateJson);
+    const chuaThamSoHoa =
+      !paramResult.template &&
+      (paramResult.failed || obj.chuaThamSoHoa === true);
+    const paramTemplateErrors = !paramResult.template
+      ? paramResult.errors ??
+        (Array.isArray(obj.paramTemplateErrors)
+          ? obj.paramTemplateErrors.map((e) => String(e ?? '').trim()).filter(Boolean)
+          : undefined)
+      : undefined;
+
     return {
       id: typeof obj.id === 'string' && obj.id ? obj.id : `q_${Date.now()}_${idx + 1}`,
       dang,
@@ -596,6 +760,13 @@ export function chuanHoaDanhSachCauHoi(
       ...(figureCheck ? { figureCheck } : {}),
       ...(figure_note ? { figure_note } : {}),
       ...(typeof needsReview === 'boolean' ? { needsReview } : {}),
+      ...(docDapAnAI(obj.dapAnAI) ? { dapAnAI: docDapAnAI(obj.dapAnAI) } : {}),
+      ...(chuanHoaSaiLam(obj.saiLam) ? { saiLam: chuanHoaSaiLam(obj.saiLam) } : {}),
+      ...(paramResult.template ? { paramTemplate: paramResult.template } : {}),
+      ...(chuaThamSoHoa ? { chuaThamSoHoa: true } : {}),
+      ...(paramTemplateErrors && paramTemplateErrors.length > 0
+        ? { paramTemplateErrors }
+        : {}),
     };
   });
 }

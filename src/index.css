@@ -1,72 +1,151 @@
 @import "tailwindcss";
 
+/* ===== Design tokens (đã kiểm tra tương phản WCAG AA, xem bảng trong tài liệu Bước 5) ===== */
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #f1f5fb;
+  --color-ink: #0f172a;
+  --color-ink-2: #475467;
+  --color-ink-3: #667085;
+  --color-line: #e4e7ec;
+  --color-line-strong: #8390a3;
+  --color-brand: #2563eb;
+  --color-brand-hover: #1d4ed8;
+  --color-brand-soft: #eff4ff;
+  --color-ok: #0f766e;
+  --color-ok-hover: #115e59;
+  --color-ok-soft: #ecfdf5;
+  --color-warn-ink: #92400e;
+  --color-warn-soft: #fffbeb;
+  --color-bad-ink: #b42318;
+  --color-bad-soft: #fef3f2;
+
+  --color-accent: #4f46e5;
+  --color-nav: #0f1f4d;
+  --color-nav-2: #172b66;
+  --color-nav-ink: #e0e7ff;
+  --color-nav-mute: #a9b8e8;
+  --color-nav-head: #9fb0e6;
+
+  --radius-ctl: 0.5rem;
+  --radius-card: 0.75rem;
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-card: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #f3f7fc;
-    background-image:
-      radial-gradient(ellipse 75% 440px at 50% -140px, rgba(37, 99, 235, 0.1), transparent),
-      radial-gradient(ellipse 50% 300px at 90% 0%, rgba(13, 148, 136, 0.06), transparent);
-    background-attachment: fixed;
-    color: #0f172a;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    letter-spacing: -0.01em;
   }
+
+  button, [role="tab"], a { touch-action: manipulation; }
+  input, select, textarea { font-size: 16px; } /* tránh iOS tự phóng to khi chạm vào ô nhập */
+  @media (min-width: 640px) { input, select, textarea { font-size: 14px; } }
+
+  ::selection { background: #c7d7fe; }
 }
 
 @layer components {
   .surface-card {
-    @apply rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-14px_rgba(15,23,42,0.1)];
+    @apply rounded-xl border border-line bg-white shadow-card;
   }
 
   .control-input {
-    @apply rounded-xl border border-slate-300/90 bg-white text-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] transition-colors duration-150 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 focus:outline-none;
+    @apply rounded-lg border border-line-strong bg-white text-ink placeholder:text-ink-3 transition-colors duration-150 focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none disabled:bg-slate-50 disabled:text-ink-3;
   }
 
+  /* Nút: phẳng, màu đặc, không nhấc lên khi rê chuột */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 font-semibold text-white shadow-[0_6px_16px_-4px_rgba(29,78,216,0.42)] transition-all duration-150 hover:from-blue-500 hover:via-blue-600 hover:to-indigo-600 hover:shadow-[0_10px_22px_-4px_rgba(29,78,216,0.5)] hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-none whitespace-nowrap shrink-0;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-brand-hover active:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:bg-slate-300 disabled:text-white disabled:cursor-not-allowed whitespace-nowrap shrink-0;
   }
 
   .btn-overleaf {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-white shadow-[0_6px_16px_-4px_rgba(5,150,105,0.4)] transition-all duration-150 hover:from-emerald-500 hover:to-teal-500 hover:shadow-[0_10px_22px_-4px_rgba(5,150,105,0.48)] hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-ok font-semibold text-white shadow-xs transition-colors duration-150 hover:bg-ok-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ok focus-visible:ring-offset-2 disabled:bg-slate-300 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300/90 bg-white font-semibold text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-all duration-150 hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-800 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-white font-semibold text-ink shadow-xs transition-colors duration-150 hover:bg-slate-50 hover:border-ink-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold text-ink-2 transition-colors duration-150 hover:bg-slate-100 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
   }
 
   .btn-tint-blue {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/90 font-semibold text-blue-800 shadow-[0_1px_2px_rgba(37,99,235,0.08)] transition-all duration-150 hover:border-blue-300 hover:bg-blue-100/90 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-brand-soft font-semibold text-brand transition-colors duration-150 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
   }
 
   .btn-tint-emerald {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/90 font-semibold text-emerald-800 shadow-[0_1px_2px_rgba(5,150,105,0.08)] transition-all duration-150 hover:border-emerald-300 hover:bg-emerald-100/90 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed disabled:hover:translate-y-0 whitespace-nowrap shrink-0;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-ok-soft font-semibold text-ok-hover transition-colors duration-150 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ok focus-visible:ring-offset-2 disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap shrink-0;
   }
 
   .btn-danger-ghost {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white font-semibold text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 whitespace-nowrap shrink-0;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-white font-semibold text-ink-2 transition-colors duration-150 hover:border-rose-300 hover:bg-bad-soft hover:text-bad-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 whitespace-nowrap shrink-0;
   }
+
+
+  /* ===== Khung ứng dụng: thanh bên trái + vùng giữa ===== */
+  .app-sidebar {
+    @apply fixed inset-y-0 left-0 z-50 flex w-[17rem] max-w-[86vw] flex-col bg-nav text-nav-ink transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:max-w-none lg:translate-x-0 lg:shrink-0;
+  }
+  .app-sidebar[data-open="false"] { @apply max-lg:-translate-x-full max-lg:invisible; }
+  .nav-group-btn {
+    @apply flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] font-bold uppercase tracking-wide text-nav-head transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300;
+  }
+  .nav-item {
+    @apply flex w-full min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-nav-ink transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent;
+  }
+  .nav-item[aria-current="page"] { @apply bg-brand font-semibold text-white shadow-xs; }
+  .nav-item-danger { @apply text-rose-200 hover:bg-rose-500/20 hover:text-white; }
+  .page-banner {
+    @apply relative overflow-hidden rounded-xl bg-gradient-to-r from-blue-700 via-blue-700 to-indigo-700 px-5 py-5 text-white shadow-card sm:px-6;
+  }
+  .stat-tile {
+    @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold tabular-nums;
+  }
+
+  /* Huy hiệu trạng thái */
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums;
+  }
+  .chip-neutral { @apply border-line bg-white text-ink-2; }
+  .chip-info { @apply border-blue-200 bg-brand-soft text-brand; }
+  .chip-ok { @apply border-emerald-200 bg-ok-soft text-ok-hover; }
+  .chip-warn { @apply border-amber-200 bg-warn-soft text-warn-ink; }
+  .chip-bad { @apply border-rose-200 bg-bad-soft text-bad-ink; }
+
+  /* Thanh hành động dính đáy: nút chính luôn nằm trong tầm tay. */
+  .action-bar {
+    @apply sticky bottom-0 z-20 rounded-xl border border-line bg-white/95 backdrop-blur px-3 sm:px-5 py-3 shadow-card;
+  }
+
+  /* Thanh tab dưới cùng trên điện thoại */
+  .bottom-nav {
+    @apply fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-white/95 backdrop-blur sm:hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .bottom-nav a, .bottom-nav button {
+    @apply flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-ink-2;
+  }
+  .bottom-nav [aria-current="page"] { @apply text-brand; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn-primary,
-  .btn-overleaf,
-  .btn-secondary,
-  .btn-tint-blue,
-  .btn-tint-emerald,
-  .btn-danger-ghost {
-    transition: none;
-    transform: none;
-  }
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
 
 .katex-display {
@@ -74,4 +153,60 @@
   overflow-x: auto;
   overflow-y: hidden;
   padding-block: 0.125rem;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .exam-analysis-print-root .surface-card {
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .exam-analysis-print-root table {
+    break-inside: auto;
+  }
+
+  .exam-analysis-print-root tr {
+    break-inside: avoid;
+    break-after: auto;
+  }
+
+  body.printing-answer-sheet #root {
+    display: none !important;
+  }
+
+  body.printing-answer-sheet .answer-sheet-modal-backdrop {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-answer-sheet .answer-sheet-print-root {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+  }
 }
