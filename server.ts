@@ -1626,7 +1626,10 @@ function dongBoHinhVaCapNhatSauThayThe(
   return dongBoHinhVaFigure(q);
 }
 
-async function startServer() {
+// Tạo ứng dụng Express (toàn bộ các route) nhưng CHƯA lắng nghe cổng.
+// - Chạy trên máy / AI Studio / Cloud Run: startServer() bên dưới gọi hàm này rồi app.listen.
+// - Chạy trên Vercel: api/index.js nạp bản server-dist/app.mjs (esbuild đóng gói từ file này) rồi gọi buildApp() và trao app cho Vercel.
+export async function buildApp() {
   const app = express();
   app.use(express.json({ limit: '30mb' }));
 
@@ -3979,7 +3982,9 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.VERCEL) {
+    // Trên Vercel: giao diện (dist) và /tikzjax do CDN của Vercel phục vụ, hàm chỉ lo /api/*.
+  } else if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -3994,6 +3999,11 @@ async function startServer() {
     });
   }
 
+  return app;
+}
+
+async function startServer() {
+  const app = await buildApp();
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
@@ -4002,7 +4012,10 @@ async function startServer() {
   server.keepAliveTimeout = 135_000;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+// Trên Vercel không tự lắng nghe cổng (Vercel gọi thẳng vào app đã đóng gói).
+if (!process.env.VERCEL && !process.env.RA_DE_NO_LISTEN) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

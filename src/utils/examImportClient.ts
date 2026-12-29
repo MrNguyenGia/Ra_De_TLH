@@ -7,7 +7,7 @@ import { docTepDocx } from './docxExtract.ts';
 import { xacDinhLoaiTep, xuLyTepTaiLieu } from './documentExtract.ts';
 import type { AnhNhap, CachXuLy, CheDoNhap, MetaTuDe } from './examImport.ts';
 import { hinhTuMaTikZ } from './figureRedraw.ts';
-import { docTrangPdf } from './pdfPageImages.ts';
+import { docChuTrangPdf } from './pdfPageImages.ts';
 
 export const TOI_DA_TEP_ANH = 12;
 export const TOI_DA_BYTE_TEP = 40 * 1024 * 1024;
@@ -22,9 +22,12 @@ export interface NguonDeNhap {
   canhBao: string[];
   /** Ảnh để hiển thị xem trước (data URL) theo chỉ số hình gốc, bắt đầu từ 1 → phần tử 0. */
   xemTruocHinh: Array<string | null>;
-  /** Bước 12: chữ từng trang PDF và ảnh từng trang (cùng thứ tự) để quét hình khi Word/PDF không có ảnh hình dùng được. */
+  /** Bước 12: chữ từng trang PDF để biết câu nào ở trang nào khi Word/PDF không có ảnh hình dùng được. */
   trangVanBan: string[];
+  /** Ảnh trang (chỉ số = số trang - 1); từ Bước 14 chỉ vẽ khi cần nên luôn bắt đầu rỗng. */
   trangHinh: AnhNhap[];
+  /** Bước 14: bản PDF gốc để vẽ ảnh đúng những trang cần quét hình. */
+  pdfBuf?: ArrayBuffer;
 }
 
 export class LoiNhapDe extends Error {}
@@ -50,11 +53,12 @@ export async function docNguonDe(files: File[]): Promise<NguonDeNhap> {
     const kw = await docNguonDe([fw]);
     const canhBao = [...kw.canhBao];
     try {
-      const q = await docTrangPdf(await fp.arrayBuffer());
+      const bufP = await fp.arrayBuffer();
+      const q = await docChuTrangPdf(bufP);
       if (q.trangVanBan.join('').replace(/\s/g, '').length < 100) canhBao.push(`PDF "${ngan(fp.name)}" không có chữ nên chưa quét được hình; hãy xuất PDF từ Word (Lưu thành PDF).`);
       else {
-        canhBao.push(`Đã quét ${q.trangHinh.length} trang của PDF "${ngan(fp.name)}" để tìm hình.${q.biCat ? ` PDF có ${q.tongTrang} trang, chỉ quét ${q.trangHinh.length} trang đầu.` : ''}`);
-        return { ...kw, canhBao, trangVanBan: q.trangVanBan, trangHinh: q.trangHinh };
+        canhBao.push(`Đã đọc chữ ${q.trangVanBan.length} trang của PDF "${ngan(fp.name)}" để tìm hình.${q.biCat ? ` PDF có ${q.tongTrang} trang, chỉ quét ${q.trangVanBan.length} trang đầu.` : ''}`);
+        return { ...kw, canhBao, trangVanBan: q.trangVanBan, trangHinh: [], pdfBuf: bufP };
       }
     } catch (e) {
       canhBao.push(`Không quét được PDF "${ngan(fp.name)}": ${e instanceof Error ? e.message : 'lỗi không rõ'}.`);
@@ -104,16 +108,17 @@ export async function docNguonDe(files: File[]): Promise<NguonDeNhap> {
       canhBao.push('PDF thường làm mất công thức (phân số, căn, chỉ số). Nếu có bản Word (.docx), nhập bằng Word sẽ chính xác hơn (có thể tải Word kèm PDF cùng lúc để quét hình).');
       // Bước 12: PDF có chữ không có ảnh hình riêng → quét ảnh từng trang để tìm hình của các câu
       let trangVanBan: string[] = [];
-      let trangHinh: AnhNhap[] = [];
+      let pdfBuf: ArrayBuffer | undefined;
       try {
-        const q = await docTrangPdf(await f.arrayBuffer());
+        const bufP = await f.arrayBuffer();
+        const q = await docChuTrangPdf(bufP);
         trangVanBan = q.trangVanBan;
-        trangHinh = q.trangHinh;
-        if (q.biCat) canhBao.push(`PDF có ${q.tongTrang} trang; chỉ quét hình ở ${q.trangHinh.length} trang đầu.`);
+        pdfBuf = bufP;
+        if (q.biCat) canhBao.push(`PDF có ${q.tongTrang} trang; chỉ quét hình ở ${q.trangVanBan.length} trang đầu.`);
       } catch (e) {
-        canhBao.push(`Không quét được ảnh các trang PDF để tìm hình (${e instanceof Error ? e.message : 'lỗi không rõ'}); dùng "Nạp hình" ở từng câu.`);
+        canhBao.push(`Không quét được các trang PDF để tìm hình (${e instanceof Error ? e.message : 'lỗi không rõ'}); dùng "Nạp hình" ở từng câu.`);
       }
-      return { tenFile: f.name, loai: 'pdf', text, anhHinh: [], trangAnh: [], canhBao, xemTruocHinh: [], trangVanBan, trangHinh };
+      return { tenFile: f.name, loai: 'pdf', text, anhHinh: [], trangAnh: [], canhBao, xemTruocHinh: [], trangVanBan, trangHinh: [], pdfBuf };
     }
     if (scan.length === 0) throw new LoiNhapDe(`Không đọc được nội dung của "${ngan(f.name)}".`);
     return { tenFile: f.name, loai: 'pdf', text: '', anhHinh: [], trangAnh: scan, canhBao: ['PDF là bản scan: AI sẽ đọc từ ảnh các trang nên cần soát lại từng câu.'], xemTruocHinh: [], trangVanBan: [], trangHinh: [] };

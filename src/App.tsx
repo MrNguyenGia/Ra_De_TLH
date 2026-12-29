@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileCheck2,
   FileCode2,
+  Cloud,
   FilePenLine,
   FileText,
   FileUp,
@@ -47,6 +48,7 @@ import { PrintPreflightPopover } from './components/PrintPreflightPopover.tsx';
 import { QualityGatePanel } from './components/QualityGatePanel.tsx';
 import { QuestionCard } from './components/QuestionCard.tsx';
 import { StyleProfileView } from './components/StyleProfileView.tsx';
+import { CloudSaveView } from './components/CloudSaveView.tsx';
 import { ActionBar } from './components/ui/ActionBar.tsx';
 import { QuotaChip } from './components/ui/QuotaChip.tsx';
 import { LuoiBatDau, TheBatDau } from './components/ui/TheBatDau.tsx';
@@ -156,7 +158,8 @@ type TabKey =
   | 'cham_diem'
   | 'phan_tich'
   | 'kho_mau_hinh'
-  | 'phong_cach';
+  | 'phong_cach'
+  | 'luu_mang';
 
 const STORAGE_KEY = 'rade_toan_li_hoa_questions_v1';
 const CONFIG_STORAGE_KEY = 'rade_toan_li_hoa_config_v1';
@@ -1129,6 +1132,7 @@ export default function App() {
     phan_tich: ['Trộn & kiểm tra', 'Phân tích đề'],
     kho_mau_hinh: ['Thư viện', 'Kho mẫu hình'],
     phong_cach: ['Thư viện', 'Hồ sơ phong cách'],
+    luu_mang: ['Thư viện', 'Lưu trên mạng'],
   };
 
   const nhomSidebar: NhomSidebar[] = [
@@ -1293,6 +1297,14 @@ export default function App() {
           huyHieu: styleRuleCount > 0 ? styleRuleCount : undefined,
           onChon: () => setActiveTab('phong_cach'),
         },
+        {
+          id: 'luu_mang',
+          nhan: 'Lưu trên mạng',
+          Icon: Cloud,
+          dangChon: activeTab === 'luu_mang',
+          testId: 'nav-luu-mang-tab',
+          onChon: () => setActiveTab('luu_mang'),
+        },
       ],
     },
   ];
@@ -1374,7 +1386,19 @@ export default function App() {
           />
         }
       >
-        {activeTab === 'phong_cach' ? (
+        {activeTab === 'luu_mang' ? (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('soan_de')}
+              className="btn-ghost px-2.5 py-1.5 text-xs cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              Quay lại Soạn câu hỏi
+            </button>
+            <CloudSaveView />
+          </div>
+        ) : activeTab === 'phong_cach' ? (
           <div className="space-y-4">
             <button
               type="button"

@@ -1,0 +1,1071 @@
+PROMPT BƯỚC 15: ĐƯA APP LÊN WEB (GITHUB + VERCEL) VÀ LƯU TRÊN MẠNG (FIREBASE)
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build)
+
+BỐI CẢNH: ĐƯA APP LÊN WEB (BƯỚC 15). Mục tiêu: app chạy được trên GitHub + Vercel (miễn phí) và có tính năng "Lưu trên mạng" bằng Firebase (đăng nhập Google + Firestore) để thầy mở lại đề trên điện thoại/máy khác.
+Gồm 3 phần, KHÔNG đổi cách app chạy trong AI Studio:
+A. Vercel: server.ts tách hàm buildApp() (toàn bộ route, chưa lắng nghe cổng); chỉ tự app.listen khi KHÔNG chạy trên Vercel. Thêm scripts/build-vercel.mjs (chép TikZJax vào public/tikzjax, vite build, đóng gói server.ts thành server-dist/app.mjs bằng esbuild), api/index.js (cổng vào của Vercel), vercel.json, .npmrc (sửa lỗi xung đột phiên bản khi npm install), cập nhật .gitignore. Đã sửa luôn xung đột esbuild/vite có sẵn từ trước (nếu không sửa, Vercel sẽ báo lỗi ERESOLVE khi cài thư viện).
+B. Firebase: thêm src/utils/cloudStore.ts (logic sao lưu/khôi phục, có test), src/utils/firebaseAdapter.ts (bộ nối Firebase), src/components/CloudSaveView.tsx (màn "Lưu trên mạng"), firestore.rules, và 5 chỗ sửa nhỏ trong App.tsx để thêm mục menu "Lưu trên mạng" (Thư viện > Lưu trên mạng). Chỉ sao lưu: đề đang soạn, cấu hình, kho mẫu, mẫu đầu đề, phong cách... TUYỆT ĐỐI không đụng dữ liệu chấm điểm/học sinh.
+C. .env.example thêm 4 biến VITE_FIREBASE_* (cấu hình công khai của app web, không phải mật khẩu).
+Khi chưa có biến VITE_FIREBASE_* (ví dụ đang chạy trong AI Studio), màn "Lưu trên mạng" chỉ hiện hướng dẫn "Chưa kết nối Firebase", mọi tính năng khác chạy như cũ.
+
+QUY TẮC KHI TẠO FILE / SỬA FILE TỪ PROMPT NÀY
+- File mới / ghi đè: tạo đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu). Không sửa, không "tối ưu", không đổi tên hàm hay tên data-testid.
+- Sửa file có sẵn: chỉ làm đúng các chỗ sửa được nêu. Mỗi chỗ có "TÌM" (đoạn có sẵn để định vị) và "MÃ MỚI" (chép nguyên văn, giữa <<<MÃ MỚI và >>>HẾT MÃ MỚI) thay cho đoạn TÌM. Không đổi gì khác trong file đó.
+- Ngoại lệ so với các bước trước: bước này CÓ thêm thư viện "firebase" (đã khai trong package.json) và nâng "esbuild" lên ^0.28.0. Hãy cài lại thư viện theo package.json mới.
+- Không ghi nội dung câu hỏi, khóa API hay thông tin đăng nhập vào nhật ký.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 15
+----------------------------------------------------------------------------------------------------
+PHẦN 1 — GHI ĐÈ / TẠO FILE (chép nguyên văn):
+
+===== FILE: package.json =====
+{
+  "name": "react-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist server.js",
+    "lint": "tsc --noEmit",
+    "build:vercel": "node scripts/build-vercel.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "@rod2ik/tikzjax": "^1.6.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/katex": "^0.16.8",
+    "@vitejs/plugin-react": "^6.1.1",
+    "docx": "^9.18.0",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "firebase": "^13.5.1",
+    "jszip": "^3.10.2",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.546.0",
+    "mammoth": "^1.13.1",
+    "mathjs": "^15.3.0",
+    "motion": "^12.23.24",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "esbuild": "^0.28.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  }
+}
+===== HẾT FILE: package.json =====
+
+===== FILE: .npmrc =====
+legacy-peer-deps=true
+===== HẾT FILE: .npmrc =====
+
+===== FILE: vercel.json =====
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm install",
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 300,
+      "memory": 1024,
+      "includeFiles": "server-dist/**"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" }
+  ]
+}
+===== HẾT FILE: vercel.json =====
+
+===== FILE: api/index.js =====
+// Cổng vào của Vercel Function. Toàn bộ /api/* (xem vercel.json) đi qua tệp này.
+// server-dist/app.mjs do "npm run build:vercel" tạo ra từ server.ts (không commit lên GitHub).
+import { buildApp } from '../server-dist/app.mjs';
+
+let appPromise = null;
+
+export default async function handler(req, res) {
+  appPromise ??= buildApp();
+  const app = await appPromise;
+  return app(req, res);
+}
+===== HẾT FILE: api/index.js =====
+
+===== FILE: scripts/build-vercel.mjs =====
+// Build cho Vercel: chạy bằng "npm run build:vercel" (vercel.json gọi lệnh này).
+// Gồm 3 việc:
+//  1) Chép TikZJax (bộ vẽ hình TikZ chạy trong trình duyệt) vào public/tikzjax để CDN của Vercel phục vụ.
+//  2) vite build  -> thư mục dist (giao diện).
+//  3) Đóng gói server.ts thành server-dist/app.mjs.
+import { cpSync, rmSync, existsSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const goc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.chdir(goc);
+
+// 1) TikZJax
+const nguon = path.join(goc, 'node_modules/@rod2ik/tikzjax/dist');
+if (!existsSync(nguon)) throw new Error('Không thấy node_modules/@rod2ik/tikzjax/dist - hãy chạy npm install trước.');
+const dich = path.join(goc, 'public/tikzjax');
+rmSync(dich, { recursive: true, force: true });
+cpSync(nguon, dich, { recursive: true });
+console.log('[build:vercel] đã chép TikZJax vào public/tikzjax');
+
+// 2) Giao diện
+execSync('npx vite build', { stdio: 'inherit' });
+
+// 3) Máy chủ -> server-dist/app.mjs (api/index.js là tệp nhỏ có sẵn trong repo, chỉ nạp tệp này)
+rmSync(path.join(goc, 'server-dist'), { recursive: true, force: true });
+await build({
+  entryPoints: [path.join(goc, 'server.ts')],
+  outfile: path.join(goc, 'server-dist/app.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+  packages: 'external', // thư viện npm để nguyên, Vercel cài từ package.json
+  sourcemap: false,
+  logLevel: 'info',
+  external: ['vite'], // vite chỉ dùng khi chạy dev, trên Vercel không bao giờ gọi tới
+});
+console.log('[build:vercel] đã tạo server-dist/app.mjs');
+===== HẾT FILE: scripts/build-vercel.mjs =====
+
+===== FILE: firestore.rules =====
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Mỗi giáo viên chỉ đọc/ghi được ngăn riêng của mình: users/<uid>/backup/...
+    match /users/{uid}/backup/{doc} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Mọi đường dẫn khác: cấm hết.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+===== HẾT FILE: firestore.rules =====
+
+===== FILE: .env.example =====
+# GEMINI_API_KEY: Required for Gemini AI API calls.
+# AI Studio automatically injects this at runtime from user secrets.
+# Users configure this via the Secrets panel in the AI Studio UI.
+GEMINI_API_KEY="MY_GEMINI_API_KEY"
+
+# APP_URL: The URL where this applet is hosted.
+# AI Studio automatically injects this at runtime with the Cloud Run service URL.
+# Used for self-referential links, OAuth callbacks, and API endpoints.
+APP_URL="MY_APP_URL"
+
+# --- Chỉ cần khi triển khai lên Vercel / dùng tính năng "Lưu trên mạng" (Firebase) ---
+# Lấy 4 giá trị này ở Firebase Console > Project settings > Your apps > Web app > "SDK setup and configuration".
+# Đây là cấu hình CÔNG KHAI của ứng dụng web (không phải mật khẩu); dữ liệu được bảo vệ bằng Firestore Rules.
+VITE_FIREBASE_API_KEY=""
+VITE_FIREBASE_AUTH_DOMAIN=""
+VITE_FIREBASE_PROJECT_ID=""
+VITE_FIREBASE_APP_ID=""
+===== HẾT FILE: .env.example =====
+
+===== FILE: src/utils/cloudStore.ts =====
+// Lưu / khôi phục dữ liệu soạn đề của giáo viên lên "đám mây" (Firestore), KHÔNG phụ thuộc Firebase.
+// Mô-đun này chỉ gồm logic thuần (đóng gói, chia mảnh, kiểm tra, khôi phục) và làm việc qua một
+// "bộ nối" (KhoDamMay). Bộ nối thật (Firebase) nằm ở firebaseAdapter.ts; test dùng bộ nối giả.
+//
+// Nguyên tắc an toàn:
+//  - Chỉ sao lưu các khóa trong DANH_SACH_KHOA (đề đang soạn, cấu hình, kho mẫu, mẫu đầu đề, ...).
+//  - KHÔNG BAO GIỜ đụng tới dữ liệu chấm điểm / học sinh (IndexedDB 'rade_grading_local_v1').
+//  - Khi khôi phục chỉ ghi lại đúng các khóa trong danh sách, bỏ qua mọi khóa lạ.
+
+export interface KhoaDuLieu {
+  khoa: string; // khóa trong localStorage
+  nhan: string; // tên hiển thị tiếng Việt
+}
+
+export const DANH_SACH_KHOA: readonly KhoaDuLieu[] = [
+  { khoa: 'rade_toan_li_hoa_questions_v1', nhan: 'Các câu hỏi đang soạn' },
+  { khoa: 'rade_toan_li_hoa_config_v1', nhan: 'Cấu hình đề (môn, lớp, ma trận...)' },
+  { khoa: 'rade_toan_li_hoa_custom_templates_v1', nhan: 'Kho mẫu hình của thầy' },
+  { khoa: 'rade_toan_li_hoa_user_figures_v1', nhan: 'Hình đã nạp vào kho' },
+  { khoa: 'rade_toan_li_hoa_header_v1', nhan: 'Mẫu đầu đề / tiêu đề' },
+  { khoa: 'rade_toan_li_hoa_style_v1', nhan: 'Phong cách ra đề' },
+  { khoa: 'rade_verify_settings_v1', nhan: 'Cài đặt kiểm tra đề' },
+  { khoa: 'rade_template_overrides_v1', nhan: 'Mẫu hình đã chỉnh' },
+  { khoa: 'exam_template_style_prefs_v1', nhan: 'Tùy chọn kiểu trình bày' },
+  { khoa: 'rade_physics_selected_lessons_v1', nhan: 'Bài Vật lí đã chọn' },
+];
+
+const KHOA_HOP_LE = new Set(DANH_SACH_KHOA.map((k) => k.khoa));
+
+/** Giới hạn Firestore: 1 MiB/tài liệu. Mỗi mảnh ≤ 250 000 ký tự (≤ ~750 KB kể cả chữ Việt 3 byte/ký tự). */
+export const KICH_THUOC_MANH = 250_000;
+/** Tổng dung lượng tối đa cho một lần sao lưu (bảo vệ hạn mức 1 GiB miễn phí). */
+export const TOI_DA_KY_TU_MOT_KHOA = 5_000_000;
+
+/** Bộ nối tối thiểu tới nơi lưu. Mọi đường dẫn đều nằm dưới thư mục riêng của người dùng. */
+export interface KhoDamMay {
+  /** Ghi (hoặc ghi đè) một tài liệu `ten` của người dùng `uid`. */
+  ghi(uid: string, ten: string, duLieu: Record<string, unknown>): Promise<void>;
+  /** Đọc tài liệu, trả null nếu chưa có. */
+  doc(uid: string, ten: string): Promise<Record<string, unknown> | null>;
+  /** Xóa tài liệu (không lỗi nếu không có). */
+  xoa(uid: string, ten: string): Promise<void>;
+}
+
+/** Bộ nhớ trình duyệt tối thiểu (localStorage hoặc bản giả khi test). */
+export interface KhoCucBo {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+  removeItem(k: string): void;
+}
+
+export interface KetQuaSaoLuu {
+  soKhoa: number; // số khóa đã lưu
+  soManh: number; // tổng số mảnh đã ghi
+  boQua: { khoa: string; lyDo: string }[];
+  thoiDiem: string;
+}
+
+export interface KetQuaKhoiPhuc {
+  soKhoa: number;
+  khoaDaKhoiPhuc: string[];
+  thoiDiemSaoLuu: string | null;
+  /** true nếu trên mạng chưa có bản sao lưu nào */
+  khongCoBan: boolean;
+}
+
+const TEN_META = 'meta';
+const tenKhoa = (khoa: string) => `k_${khoa}`;
+const tenManh = (khoa: string, i: number) => `k_${khoa}__${i}`;
+
+export function chiaManh(chuoi: string, kichThuoc = KICH_THUOC_MANH): string[] {
+  if (kichThuoc < 1) throw new Error('Kích thước mảnh phải ≥ 1');
+  if (chuoi.length === 0) return [''];
+  const ra: string[] = [];
+  let i = 0;
+  while (i < chuoi.length) {
+    let cuoi = Math.min(i + kichThuoc, chuoi.length);
+    // tránh cắt đôi một cặp thay thế (emoji/ký tự hiếm) ở biên mảnh
+    if (cuoi < chuoi.length && cuoi - i > 1) {
+      const ma = chuoi.charCodeAt(cuoi - 1);
+      if (ma >= 0xd800 && ma <= 0xdbff) cuoi -= 1;
+    }
+    ra.push(chuoi.slice(i, cuoi));
+    i = cuoi;
+  }
+  return ra;
+}
+
+interface MetaKhoa {
+  soManh: number;
+  doDai: number;
+  capNhat: string;
+}
+interface MetaGoi {
+  phienBan: 1;
+  capNhat: string;
+  khoa: Record<string, MetaKhoa>;
+}
+
+function laMetaHopLe(x: unknown): x is MetaGoi {
+  if (!x || typeof x !== 'object') return false;
+  const m = x as Partial<MetaGoi>;
+  if (m.phienBan !== 1 || typeof m.capNhat !== 'string' || !m.khoa || typeof m.khoa !== 'object') return false;
+  return Object.values(m.khoa).every(
+    (k) =>
+      k &&
+      typeof k === 'object' &&
+      Number.isInteger((k as MetaKhoa).soManh) &&
+      (k as MetaKhoa).soManh >= 1 &&
+      (k as MetaKhoa).soManh <= 100 &&
+      Number.isInteger((k as MetaKhoa).doDai) &&
+      (k as MetaKhoa).doDai >= 0,
+  );
+}
+
+/** Sao lưu các khóa trong DANH_SACH_KHOA lên mây. Ghi mảnh trước, ghi `meta` SAU CÙNG (nên nếu đứt giữa chừng bản cũ vẫn dùng được). */
+export async function saoLuuLenMay(
+  kho: KhoDamMay,
+  uid: string,
+  cucBo: KhoCucBo,
+  bay = () => new Date().toISOString(),
+): Promise<KetQuaSaoLuu> {
+  if (!uid) throw new Error('Chưa đăng nhập.');
+  const thoiDiem = bay();
+  const metaCu = await kho.doc(uid, TEN_META).catch(() => null);
+  const khoaCu = laMetaHopLe(metaCu) ? metaCu.khoa : {};
+
+  const metaMoi: MetaGoi = { phienBan: 1, capNhat: thoiDiem, khoa: {} };
+  const boQua: KetQuaSaoLuu['boQua'] = [];
+  let soManh = 0;
+
+  for (const { khoa } of DANH_SACH_KHOA) {
+    const giaTri = cucBo.getItem(khoa);
+    if (giaTri === null) continue;
+    if (giaTri.length > TOI_DA_KY_TU_MOT_KHOA) {
+      boQua.push({ khoa, lyDo: 'Dữ liệu quá lớn để lưu miễn phí (trên 5 triệu ký tự).' });
+      continue;
+    }
+    const manh = chiaManh(giaTri);
+    for (let i = 0; i < manh.length; i++) {
+      await kho.ghi(uid, tenManh(khoa, i), { noiDung: manh[i], i, capNhat: thoiDiem });
+      soManh++;
+    }
+    metaMoi.khoa[khoa] = { soManh: manh.length, doDai: giaTri.length, capNhat: thoiDiem };
+    // dọn các mảnh thừa của lần lưu trước (dữ liệu co lại)
+    const truoc = khoaCu[khoa]?.soManh ?? 0;
+    for (let i = manh.length; i < truoc; i++) await kho.xoa(uid, tenManh(khoa, i));
+  }
+  // khóa đã có trên mây nhưng nay không còn trong máy: để nguyên bản trên mây (không tự xóa dữ liệu của thầy).
+  for (const [khoa, m] of Object.entries(khoaCu)) {
+    if (!(khoa in metaMoi.khoa) && KHOA_HOP_LE.has(khoa) && !boQua.some((b) => b.khoa === khoa)) {
+      metaMoi.khoa[khoa] = m;
+    }
+  }
+  await kho.ghi(uid, TEN_META, metaMoi as unknown as Record<string, unknown>);
+  return { soKhoa: Object.keys(metaMoi.khoa).length, soManh, boQua, thoiDiem };
+}
+
+/** Đọc `meta` để hiện "bản sao lưu gần nhất" mà chưa tải dữ liệu. */
+export async function docThongTinSaoLuu(
+  kho: KhoDamMay,
+  uid: string,
+): Promise<{ capNhat: string; soKhoa: number } | null> {
+  const meta = await kho.doc(uid, TEN_META);
+  if (!laMetaHopLe(meta)) return null;
+  return { capNhat: meta.capNhat, soKhoa: Object.keys(meta.khoa).length };
+}
+
+/**
+ * Khôi phục từ mây về máy. Tải VÀ KIỂM TRA toàn bộ trước, chỉ khi đủ và đúng độ dài mới ghi vào localStorage
+ * (nếu thiếu một mảnh thì không đụng gì tới dữ liệu hiện có trong máy).
+ */
+export async function khoiPhucTuMay(
+  kho: KhoDamMay,
+  uid: string,
+  cucBo: KhoCucBo,
+): Promise<KetQuaKhoiPhuc> {
+  if (!uid) throw new Error('Chưa đăng nhập.');
+  const meta = await kho.doc(uid, TEN_META);
+  if (!meta) return { soKhoa: 0, khoaDaKhoiPhuc: [], thoiDiemSaoLuu: null, khongCoBan: true };
+  if (!laMetaHopLe(meta)) throw new Error('Bản sao lưu trên mạng bị hỏng hoặc thuộc phiên bản khác.');
+
+  const choGhi: [string, string][] = [];
+  for (const [khoa, m] of Object.entries(meta.khoa)) {
+    if (!KHOA_HOP_LE.has(khoa)) continue; // bỏ qua khóa lạ
+    let noiDung = '';
+    for (let i = 0; i < m.soManh; i++) {
+      const doc = await kho.doc(uid, tenManh(khoa, i));
+      if (!doc || typeof doc.noiDung !== 'string') {
+        throw new Error(`Thiếu dữ liệu trên mạng (mục "${khoa}", mảnh ${i + 1}/${m.soManh}). Máy của thầy chưa bị thay đổi.`);
+      }
+      noiDung += doc.noiDung;
+    }
+    if (noiDung.length !== m.doDai) {
+      throw new Error(`Dữ liệu mục "${khoa}" tải về không đủ (${noiDung.length}/${m.doDai} ký tự). Máy của thầy chưa bị thay đổi.`);
+    }
+    choGhi.push([khoa, noiDung]);
+  }
+  for (const [khoa, noiDung] of choGhi) cucBo.setItem(khoa, noiDung);
+  return {
+    soKhoa: choGhi.length,
+    khoaDaKhoiPhuc: choGhi.map(([k]) => k),
+    thoiDiemSaoLuu: meta.capNhat,
+    khongCoBan: false,
+  };
+}
+
+/** Xóa toàn bộ bản sao lưu của người dùng trên mây (nút "Xóa bản trên mạng"). */
+export async function xoaSaoLuuTrenMay(kho: KhoDamMay, uid: string): Promise<number> {
+  if (!uid) throw new Error('Chưa đăng nhập.');
+  const meta = await kho.doc(uid, TEN_META);
+  let dem = 0;
+  if (laMetaHopLe(meta)) {
+    for (const [khoa, m] of Object.entries(meta.khoa)) {
+      if (!KHOA_HOP_LE.has(khoa)) continue;
+      for (let i = 0; i < m.soManh; i++) {
+        await kho.xoa(uid, tenManh(khoa, i));
+        dem++;
+      }
+    }
+  }
+  await kho.xoa(uid, TEN_META);
+  return dem;
+}
+
+// tenKhoa dùng cho adapter/ghi chú; xuất để test kiểm tra quy ước đặt tên tài liệu
+export const _tenTaiLieu = { meta: TEN_META, khoa: tenKhoa, manh: tenManh };
+===== HẾT FILE: src/utils/cloudStore.ts =====
+
+===== FILE: src/utils/cloudStore.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DANH_SACH_KHOA,
+  KICH_THUOC_MANH,
+  chiaManh,
+  docThongTinSaoLuu,
+  khoiPhucTuMay,
+  saoLuuLenMay,
+  xoaSaoLuuTrenMay,
+  _tenTaiLieu,
+  type KhoCucBo,
+  type KhoDamMay,
+} from './cloudStore.ts';
+
+function khoGia(): KhoDamMay & { db: Map<string, Record<string, unknown>>; ghiLoi?: string } {
+  const db = new Map<string, Record<string, unknown>>();
+  const o: KhoDamMay & { db: typeof db; ghiLoi?: string } = {
+    db,
+    async ghi(uid, ten, dl) {
+      if (o.ghiLoi && ten.includes(o.ghiLoi)) throw new Error('mất mạng');
+      // mô phỏng giới hạn 1 MiB/tài liệu của Firestore
+      assert.ok(Buffer.byteLength(JSON.stringify(dl), 'utf8') < 1_048_576, 'tài liệu vượt 1 MiB');
+      db.set(`${uid}/${ten}`, JSON.parse(JSON.stringify(dl)));
+    },
+    async doc(uid, ten) {
+      return db.get(`${uid}/${ten}`) ?? null;
+    },
+    async xoa(uid, ten) {
+      db.delete(`${uid}/${ten}`);
+    },
+  };
+  return o;
+}
+function cucBoGia(init: Record<string, string> = {}): KhoCucBo & { m: Map<string, string> } {
+  const m = new Map(Object.entries(init));
+  return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+}
+
+test('chiaManh: ghép lại đúng, không cắt đôi cặp thay thế', () => {
+  const s = 'ab😀cd😀😀' + 'x'.repeat(10);
+  for (const n of [1, 2, 3, 4, 5, 7]) {
+    const manh = chiaManh(s, n);
+    assert.equal(manh.join(''), s, `n=${n}`);
+    for (const m of manh) {
+      if (m.length > 0) assert.ok(!/[\ud800-\udbff]$/.test(m) || n === 1, `n=${n} cắt đôi: ${JSON.stringify(m)}`);
+    }
+  }
+  assert.deepEqual(chiaManh(''), ['']);
+});
+
+test('sao lưu rồi khôi phục: giống hệt, kể cả dữ liệu lớn chia nhiều mảnh và chữ Việt', async () => {
+  const kho = khoGia();
+  const lon = JSON.stringify(Array.from({ length: 8000 }, (_, i) => ({ id: i, noiDung: `Câu ${i}: Một vật chuyển động thẳng đều, tính vận tốc $v=\\frac{s}{t}$ ✓ ặ ữ` })));
+  assert.ok(lon.length > KICH_THUOC_MANH * 2);
+  const nguon = cucBoGia({
+    rade_toan_li_hoa_questions_v1: lon,
+    rade_toan_li_hoa_config_v1: '{"mon":"Vật lí"}',
+    rade_toan_li_hoa_header_v1: '',
+    rade_grading_local_v1: 'KHÔNG ĐƯỢC LƯU',
+    khoa_la: 'KHÔNG ĐƯỢC LƯU',
+  });
+  const kq = await saoLuuLenMay(kho, 'u1', nguon, () => '2026-12-28T10:00:00.000Z');
+  assert.equal(kq.soKhoa, 3);
+  assert.ok(kq.soManh >= 5);
+  assert.deepEqual(kq.boQua, []);
+  // không có khóa lạ / dữ liệu chấm điểm trên mây
+  for (const k of kho.db.keys()) assert.ok(!/grading|khoa_la/.test(k), k);
+  const dich = cucBoGia({ rade_toan_li_hoa_questions_v1: 'cũ' });
+  const kp = await khoiPhucTuMay(kho, 'u1', dich);
+  assert.equal(kp.soKhoa, 3);
+  assert.equal(dich.m.get('rade_toan_li_hoa_questions_v1'), lon);
+  assert.equal(dich.m.get('rade_toan_li_hoa_config_v1'), '{"mon":"Vật lí"}');
+  assert.equal(dich.m.get('rade_toan_li_hoa_header_v1'), '');
+  assert.equal(dich.m.has('rade_grading_local_v1'), false);
+  assert.equal(dich.m.has('khoa_la'), false);
+  const tt = await docThongTinSaoLuu(kho, 'u1');
+  assert.deepEqual(tt, { capNhat: '2026-12-28T10:00:00.000Z', soKhoa: 3 });
+});
+
+test('mỗi người dùng một ngăn riêng; người khác không thấy bản của u1', async () => {
+  const kho = khoGia();
+  await saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_config_v1: 'A' }));
+  const dich = cucBoGia();
+  const kp = await khoiPhucTuMay(kho, 'u2', dich);
+  assert.equal(kp.khongCoBan, true);
+  assert.equal(dich.m.size, 0);
+  assert.equal(await docThongTinSaoLuu(kho, 'u2'), null);
+});
+
+test('dữ liệu co lại: mảnh thừa của lần lưu trước bị dọn, và không tự xóa khóa chỉ còn trên mây', async () => {
+  const kho = khoGia();
+  const lon = 'x'.repeat(KICH_THUOC_MANH * 2 + 10);
+  await saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_questions_v1: lon, rade_toan_li_hoa_config_v1: 'cfg' }));
+  assert.ok(kho.db.has('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_questions_v1', 2)));
+  // lần 2: questions nhỏ lại, config không còn trong máy
+  await saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_questions_v1: 'nho' }));
+  assert.equal(kho.db.has('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_questions_v1', 1)), false);
+  assert.equal(kho.db.has('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_questions_v1', 2)), false);
+  const dich = cucBoGia();
+  await khoiPhucTuMay(kho, 'u1', dich);
+  assert.equal(dich.m.get('rade_toan_li_hoa_questions_v1'), 'nho');
+  assert.equal(dich.m.get('rade_toan_li_hoa_config_v1'), 'cfg'); // vẫn còn trên mây
+});
+
+test('đứt mạng giữa chừng khi sao lưu: bản cũ trên mây vẫn khôi phục được (meta ghi cuối)', async () => {
+  const kho = khoGia();
+  await saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_config_v1: 'BAN_CU' }), () => 'T1');
+  kho.ghiLoi = 'meta';
+  await assert.rejects(saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_config_v1: 'BAN_MOI' }), () => 'T2'));
+  kho.ghiLoi = undefined;
+  const info = await docThongTinSaoLuu(kho, 'u1');
+  assert.equal(info?.capNhat, 'T1');
+});
+
+test('khôi phục: thiếu mảnh hoặc sai độ dài thì KHÔNG ghi gì vào máy', async () => {
+  const kho = khoGia();
+  const lon = 'y'.repeat(KICH_THUOC_MANH + 5);
+  await saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_config_v1: 'ok', rade_toan_li_hoa_questions_v1: lon }));
+  kho.db.delete('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_questions_v1', 1));
+  const dich = cucBoGia({ rade_toan_li_hoa_config_v1: 'GIU_NGUYEN' });
+  await assert.rejects(khoiPhucTuMay(kho, 'u1', dich), /Thiếu dữ liệu/);
+  assert.equal(dich.m.get('rade_toan_li_hoa_config_v1'), 'GIU_NGUYEN');
+  // sai độ dài
+  kho.db.set('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_questions_v1', 1), { noiDung: 'z' });
+  kho.db.set('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_config_v1', 0), { noiDung: 'oK-sai' });
+  await assert.rejects(khoiPhucTuMay(kho, 'u1', dich), /không đủ/);
+  assert.equal(dich.m.get('rade_toan_li_hoa_config_v1'), 'GIU_NGUYEN');
+});
+
+test('bản meta hỏng / khóa lạ trong meta bị bỏ qua; chưa đăng nhập thì từ chối', async () => {
+  const kho = khoGia();
+  kho.db.set('u1/meta', { phienBan: 2, capNhat: 'x', khoa: {} });
+  await assert.rejects(khoiPhucTuMay(kho, 'u1', cucBoGia()), /hỏng/);
+  kho.db.set('u1/meta', { phienBan: 1, capNhat: 'x', khoa: { khoa_doc_hai: { soManh: 1, doDai: 1, capNhat: 'x' }, rade_toan_li_hoa_config_v1: { soManh: 1, doDai: 2, capNhat: 'x' } } });
+  kho.db.set('u1/k_khoa_doc_hai__0', { noiDung: 'x' });
+  kho.db.set('u1/' + _tenTaiLieu.manh('rade_toan_li_hoa_config_v1', 0), { noiDung: 'ok' });
+  const dich = cucBoGia();
+  const kp = await khoiPhucTuMay(kho, 'u1', dich);
+  assert.equal(kp.soKhoa, 1);
+  assert.equal(dich.m.has('khoa_doc_hai'), false);
+  await assert.rejects(saoLuuLenMay(kho, '', cucBoGia()), /đăng nhập/);
+  await assert.rejects(khoiPhucTuMay(kho, '', cucBoGia()), /đăng nhập/);
+});
+
+test('xóa bản trên mạng: sạch mọi mảnh và meta', async () => {
+  const kho = khoGia();
+  await saoLuuLenMay(kho, 'u1', cucBoGia({ rade_toan_li_hoa_questions_v1: 'x'.repeat(KICH_THUOC_MANH + 1), rade_toan_li_hoa_config_v1: 'c' }));
+  await saoLuuLenMay(kho, 'u2', cucBoGia({ rade_toan_li_hoa_config_v1: 'của người khác' }));
+  const n = await xoaSaoLuuTrenMay(kho, 'u1');
+  assert.equal(n, 3);
+  assert.deepEqual([...kho.db.keys()].filter((k) => k.startsWith('u1/')), []);
+  assert.ok([...kho.db.keys()].some((k) => k.startsWith('u2/')));
+});
+
+test('danh sách khóa không chứa dữ liệu chấm điểm và không trùng lặp', () => {
+  const ks = DANH_SACH_KHOA.map((k) => k.khoa);
+  assert.equal(new Set(ks).size, ks.length);
+  assert.ok(ks.every((k) => !/grading|hocsinh|student/i.test(k)));
+});
+===== HẾT FILE: src/utils/cloudStore.test.ts =====
+
+===== FILE: src/utils/firebaseAdapter.ts =====
+// Bộ nối Firebase (Đăng nhập Google + Firestore) cho cloudStore.ts.
+// Thư viện firebase được nạp theo yêu cầu (import động) nên không làm nặng trang khi chưa dùng.
+// Cấu hình lấy từ biến môi trường VITE_FIREBASE_* (đặt trong Vercel > Settings > Environment Variables).
+import type { KhoDamMay } from './cloudStore.ts';
+
+export interface CauHinhFirebase {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  appId: string;
+}
+
+export function docCauHinhFirebase(env: Record<string, string | undefined>): CauHinhFirebase | null {
+  const ch = {
+    apiKey: (env.VITE_FIREBASE_API_KEY ?? '').trim(),
+    authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN ?? '').trim(),
+    projectId: (env.VITE_FIREBASE_PROJECT_ID ?? '').trim(),
+    appId: (env.VITE_FIREBASE_APP_ID ?? '').trim(),
+  };
+  if (!ch.apiKey || !ch.authDomain || !ch.projectId || !ch.appId) return null;
+  return ch;
+}
+
+export interface NguoiDung {
+  uid: string;
+  email: string | null;
+  ten: string | null;
+}
+
+export interface DichVuFirebase {
+  kho: KhoDamMay;
+  dangNhapGoogle(): Promise<NguoiDung>;
+  dangXuat(): Promise<void>;
+  /** Gọi ngay khi biết trạng thái đăng nhập, và mỗi khi thay đổi. Trả hàm hủy theo dõi. */
+  theoDoi(cb: (u: NguoiDung | null) => void): () => void;
+}
+
+export async function khoiTaoFirebase(cfg: CauHinhFirebase): Promise<DichVuFirebase> {
+  const [{ initializeApp, getApps, getApp }, auth, fs] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/auth'),
+    import('firebase/firestore'),
+  ]);
+  const app = getApps().length ? getApp() : initializeApp(cfg);
+  const xacThuc = auth.getAuth(app);
+  const db = fs.getFirestore(app);
+  const chuyen = (u: { uid: string; email: string | null; displayName: string | null } | null): NguoiDung | null =>
+    u ? { uid: u.uid, email: u.email, ten: u.displayName } : null;
+  // users/{uid}/backup/{ten}
+  const tham = (uid: string, ten: string) => fs.doc(db, 'users', uid, 'backup', ten);
+
+  return {
+    kho: {
+      async ghi(uid, ten, duLieu) {
+        await fs.setDoc(tham(uid, ten), duLieu);
+      },
+      async doc(uid, ten) {
+        const s = await fs.getDoc(tham(uid, ten));
+        return s.exists() ? (s.data() as Record<string, unknown>) : null;
+      },
+      async xoa(uid, ten) {
+        await fs.deleteDoc(tham(uid, ten));
+      },
+    },
+    async dangNhapGoogle() {
+      const kq = await auth.signInWithPopup(xacThuc, new auth.GoogleAuthProvider());
+      return chuyen(kq.user)!;
+    },
+    async dangXuat() {
+      await auth.signOut(xacThuc);
+    },
+    theoDoi(cb) {
+      return auth.onAuthStateChanged(xacThuc, (u) => cb(chuyen(u)));
+    },
+  };
+}
+
+/** Dịch mã lỗi Firebase thường gặp sang tiếng Việt kèm cách xử lý. */
+export function dichLoiFirebase(e: unknown): string {
+  const ma = (e as { code?: string } | null)?.code ?? '';
+  const msg = e instanceof Error ? e.message : String(e);
+  if (ma === 'auth/unauthorized-domain')
+    return 'Tên miền của trang web chưa được cho phép đăng nhập. Vào Firebase > Authentication > Settings > Authorized domains, bấm "Add domain" và thêm tên miền (ví dụ ten-app.vercel.app).';
+  if (ma === 'auth/popup-blocked') return 'Trình duyệt đã chặn cửa sổ đăng nhập. Hãy cho phép cửa sổ bật lên (pop-up) cho trang này rồi bấm lại.';
+  if (ma === 'auth/popup-closed-by-user' || ma === 'auth/cancelled-popup-request') return 'Thầy đã đóng cửa sổ đăng nhập trước khi hoàn tất.';
+  if (ma === 'auth/operation-not-allowed') return 'Chưa bật đăng nhập Google. Vào Firebase > Authentication > Sign-in method > Google > Enable.';
+  if (ma === 'auth/network-request-failed' || ma === 'unavailable') return 'Mất kết nối mạng. Thầy kiểm tra Wi-Fi/4G rồi thử lại.';
+  if (ma === 'permission-denied')
+    return 'Firestore từ chối quyền ghi/đọc. Kiểm tra: (1) đã dán đúng Rules và bấm Publish; (2) đã tạo Firestore Database; (3) đang đăng nhập đúng tài khoản.';
+  if (ma === 'resource-exhausted') return 'Đã dùng hết hạn mức miễn phí trong ngày của Firebase (sẽ được làm mới hôm sau). Thử lại sau.';
+  if (ma === 'failed-precondition' || /database.*(not found|does not exist)/i.test(msg))
+    return 'Chưa tạo cơ sở dữ liệu Firestore. Vào Firebase > Build > Firestore Database > Create database.';
+  return `Lỗi Firebase${ma ? ` (${ma})` : ''}: ${msg}`;
+}
+===== HẾT FILE: src/utils/firebaseAdapter.ts =====
+
+===== FILE: src/utils/firebaseAdapter.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { dichLoiFirebase, docCauHinhFirebase } from './firebaseAdapter.ts';
+
+test('docCauHinhFirebase: đủ 4 biến thì trả cấu hình, thiếu một biến thì null', () => {
+  const env = { VITE_FIREBASE_API_KEY: ' k ', VITE_FIREBASE_AUTH_DOMAIN: 'a.firebaseapp.com', VITE_FIREBASE_PROJECT_ID: 'a', VITE_FIREBASE_APP_ID: '1:2:web:3' };
+  assert.deepEqual(docCauHinhFirebase(env), { apiKey: 'k', authDomain: 'a.firebaseapp.com', projectId: 'a', appId: '1:2:web:3' });
+  assert.equal(docCauHinhFirebase({ ...env, VITE_FIREBASE_APP_ID: '' }), null);
+  assert.equal(docCauHinhFirebase({}), null);
+});
+
+test('dichLoiFirebase: các lỗi thường gặp có hướng dẫn tiếng Việt', () => {
+  assert.match(dichLoiFirebase({ code: 'auth/unauthorized-domain' }), /Authorized domains/);
+  assert.match(dichLoiFirebase({ code: 'permission-denied' }), /Rules/);
+  assert.match(dichLoiFirebase({ code: 'auth/operation-not-allowed' }), /Google/);
+  assert.match(dichLoiFirebase(new Error('boom')), /boom/);
+});
+===== HẾT FILE: src/utils/firebaseAdapter.test.ts =====
+
+===== FILE: src/components/CloudSaveView.tsx =====
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Cloud, CloudDownload, CloudUpload, LogIn, LogOut, Trash2 } from 'lucide-react';
+import {
+  DANH_SACH_KHOA,
+  docThongTinSaoLuu,
+  khoiPhucTuMay,
+  saoLuuLenMay,
+  xoaSaoLuuTrenMay,
+} from '../utils/cloudStore.ts';
+import {
+  dichLoiFirebase,
+  docCauHinhFirebase,
+  khoiTaoFirebase,
+  type DichVuFirebase,
+  type NguoiDung,
+} from '../utils/firebaseAdapter.ts';
+
+declare global {
+  interface Window {
+    /** Chỉ dùng khi chạy thử (npm run dev): cho phép thay Firebase bằng bản giả. Bản build không có đường này. */
+    __RADE_FIREBASE_TEST__?: DichVuFirebase;
+  }
+}
+
+function dinhDangGio(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN');
+}
+
+export function CloudSaveView() {
+  const cauHinh = docCauHinhFirebase(import.meta.env as unknown as Record<string, string | undefined>);
+  const dichVuThu = import.meta.env.DEV ? window.__RADE_FIREBASE_TEST__ : undefined;
+  const daCauHinh = Boolean(cauHinh || dichVuThu);
+
+  const [dichVu, setDichVu] = useState<DichVuFirebase | null>(dichVuThu ?? null);
+  const [nguoiDung, setNguoiDung] = useState<NguoiDung | null>(null);
+  const [dangTai, setDangTai] = useState(daCauHinh); // đang khởi tạo / chờ biết trạng thái đăng nhập
+  const [dangLam, setDangLam] = useState(false);
+  const [thongBao, setThongBao] = useState<string | null>(null);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [banTrenMang, setBanTrenMang] = useState<{ capNhat: string; soKhoa: number } | null | undefined>(undefined);
+  const huyRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!daCauHinh) return;
+    let huy = false;
+    (async () => {
+      try {
+        const dv = dichVuThu ?? (await khoiTaoFirebase(cauHinh!));
+        if (huy) return;
+        setDichVu(dv);
+        huyRef.current = dv.theoDoi((u) => {
+          setNguoiDung(u);
+          setDangTai(false);
+        });
+      } catch (e) {
+        if (!huy) {
+          setLoi(dichLoiFirebase(e));
+          setDangTai(false);
+        }
+      }
+    })();
+    return () => {
+      huy = true;
+      huyRef.current?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const napThongTin = useCallback(async () => {
+    if (!dichVu || !nguoiDung) return;
+    try {
+      setBanTrenMang(await docThongTinSaoLuu(dichVu.kho, nguoiDung.uid));
+    } catch (e) {
+      setLoi(dichLoiFirebase(e));
+      setBanTrenMang(null);
+    }
+  }, [dichVu, nguoiDung]);
+
+  useEffect(() => {
+    setBanTrenMang(undefined);
+    void napThongTin();
+  }, [napThongTin]);
+
+  const chay = async (viec: () => Promise<void>) => {
+    setDangLam(true);
+    setLoi(null);
+    setThongBao(null);
+    try {
+      await viec();
+    } catch (e) {
+      setLoi(dichLoiFirebase(e));
+    } finally {
+      setDangLam(false);
+    }
+  };
+
+  const dangNhap = () =>
+    chay(async () => {
+      await dichVu!.dangNhapGoogle();
+    });
+  const dangXuat = () =>
+    chay(async () => {
+      await dichVu!.dangXuat();
+      setBanTrenMang(undefined);
+    });
+  const luuLen = () =>
+    chay(async () => {
+      const kq = await saoLuuLenMay(dichVu!.kho, nguoiDung!.uid, localStorage);
+      setThongBao(
+        `Đã lưu ${kq.soKhoa} mục lên mạng lúc ${dinhDangGio(kq.thoiDiem)}.` +
+          (kq.boQua.length ? ` Bỏ qua ${kq.boQua.length} mục vì quá lớn.` : ''),
+      );
+      await napThongTin();
+    });
+  const taiVe = () =>
+    chay(async () => {
+      const ok = window.confirm(
+        'Khôi phục sẽ GHI ĐÈ đề đang soạn, cấu hình và kho mẫu trên máy này bằng bản trên mạng. Thầy chắc chắn chứ?',
+      );
+      if (!ok) return;
+      const kq = await khoiPhucTuMay(dichVu!.kho, nguoiDung!.uid, localStorage);
+      if (kq.khongCoBan) {
+        setThongBao('Trên mạng chưa có bản sao lưu nào. Hãy bấm "Lưu lên mạng" trước.');
+        return;
+      }
+      setThongBao(`Đã khôi phục ${kq.soKhoa} mục. Đang tải lại trang…`);
+      window.setTimeout(() => window.location.reload(), 900);
+    });
+  const xoaBan = () =>
+    chay(async () => {
+      if (!window.confirm('Xóa toàn bộ bản sao lưu của thầy trên mạng? (Dữ liệu trên máy này vẫn giữ nguyên.)')) return;
+      await xoaSaoLuuTrenMay(dichVu!.kho, nguoiDung!.uid);
+      setThongBao('Đã xóa bản sao lưu trên mạng.');
+      await napThongTin();
+    });
+
+  return (
+    <section className="space-y-4" data-testid="cloud-save-view">
+      <header className="flex items-start gap-3">
+        <Cloud className="w-6 h-6 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">Lưu trên mạng (Firebase)</h2>
+          <p className="text-sm text-slate-600">
+            Sao lưu đề đang soạn, cấu hình và kho mẫu của thầy lên tài khoản Google riêng, để mở lại trên điện thoại hoặc máy
+            khác. Dữ liệu chấm điểm và thông tin học sinh <strong>không bao giờ</strong> được tải lên.
+          </p>
+        </div>
+      </header>
+
+      {!daCauHinh ? (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900" data-testid="cloud-chua-cau-hinh">
+          <p className="font-medium">Chưa kết nối Firebase.</p>
+          <p className="mt-1">
+            Cần thêm 4 biến môi trường <code>VITE_FIREBASE_API_KEY</code>, <code>VITE_FIREBASE_AUTH_DOMAIN</code>,{' '}
+            <code>VITE_FIREBASE_PROJECT_ID</code>, <code>VITE_FIREBASE_APP_ID</code> (trong Vercel: Settings → Environment
+            Variables) rồi Redeploy. Xem tài liệu hướng dẫn từng bước.
+          </p>
+        </div>
+      ) : dangTai ? (
+        <p className="text-sm text-slate-600" data-testid="cloud-dang-tai">Đang kết nối…</p>
+      ) : !nguoiDung ? (
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={dangNhap}
+            disabled={dangLam || !dichVu}
+            data-testid="cloud-dang-nhap"
+            className="btn-primary px-4 py-2 text-sm cursor-pointer inline-flex items-center gap-2 disabled:opacity-50"
+          >
+            <LogIn className="w-4 h-4" aria-hidden="true" />
+            Đăng nhập bằng Google
+          </button>
+          <p className="text-xs text-slate-500">Chỉ dùng để tạo ngăn lưu riêng của thầy. Không ai khác đọc được dữ liệu này.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+            <span data-testid="cloud-email">
+              Đã đăng nhập: <strong>{nguoiDung.email ?? nguoiDung.ten ?? nguoiDung.uid}</strong>
+            </span>
+            <button type="button" onClick={dangXuat} disabled={dangLam} className="btn-ghost px-2.5 py-1 text-xs cursor-pointer inline-flex items-center gap-1" data-testid="cloud-dang-xuat">
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              Đăng xuất
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm" data-testid="cloud-ban-tren-mang">
+            {banTrenMang === undefined ? (
+              'Đang kiểm tra bản sao lưu…'
+            ) : banTrenMang === null ? (
+              'Chưa có bản sao lưu nào trên mạng.'
+            ) : (
+              <>Bản sao lưu gần nhất: <strong>{dinhDangGio(banTrenMang.capNhat)}</strong> ({banTrenMang.soKhoa} mục).</>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button type="button" onClick={luuLen} disabled={dangLam} data-testid="cloud-luu-len" className="btn-primary px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-50">
+              <CloudUpload className="w-4 h-4" aria-hidden="true" />
+              Lưu lên mạng
+            </button>
+            <button type="button" onClick={taiVe} disabled={dangLam} data-testid="cloud-khoi-phuc" className="btn-ghost px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-50">
+              <CloudDownload className="w-4 h-4" aria-hidden="true" />
+              Khôi phục từ mạng
+            </button>
+            <button type="button" onClick={xoaBan} disabled={dangLam} data-testid="cloud-xoa" className="btn-ghost px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2 text-red-700 disabled:opacity-50">
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              Xóa bản trên mạng
+            </button>
+          </div>
+
+          <details className="text-xs text-slate-600">
+            <summary className="cursor-pointer">Những mục được sao lưu</summary>
+            <ul className="list-disc pl-5 mt-1 space-y-0.5">
+              {DANH_SACH_KHOA.map((k) => (
+                <li key={k.khoa}>{k.nhan}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      )}
+
+      {thongBao ? (
+        <p className="flex items-start gap-2 text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3" role="status" data-testid="cloud-thong-bao">
+          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {thongBao}
+        </p>
+      ) : null}
+      {loi ? (
+        <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="cloud-loi">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {loi}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+===== HẾT FILE: src/components/CloudSaveView.tsx =====
+
+PHẦN 2 — .gitignore: thêm vào CUỐI file đúng 4 dòng sau (giữ nguyên mọi dòng đã có):
+# Tệp do "npm run build:vercel" tạo ra
+server-dist/
+public/tikzjax/
+.vercel
+
+PHẦN 3 — SỬA server.ts (3 chỗ):
+
+CHỖ SỬA — đổi tên hàm đầu (dòng khoảng 1629)
+TÌM (đoạn có sẵn):
+async function startServer() {
+  const app = express();
+<<<MÃ MỚI
+// Tạo ứng dụng Express (toàn bộ các route) nhưng CHƯA lắng nghe cổng.
+// - Chạy trên máy / AI Studio / Cloud Run: startServer() bên dưới gọi hàm này rồi app.listen.
+// - Chạy trên Vercel: api/index.js nạp bản server-dist/app.mjs (esbuild đóng gói từ file này) rồi gọi buildApp() và trao app cho Vercel.
+export async function buildApp() {
+  const app = express();
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — chỗ chọn chế độ dev/prod (gần cuối file)
+TÌM (đoạn có sẵn):
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+<<<MÃ MỚI
+  if (process.env.VERCEL) {
+    // Trên Vercel: giao diện (dist) và /tikzjax do CDN của Vercel phục vụ, hàm chỉ lo /api/*.
+  } else if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — ĐOẠN CUỐI FILE server.ts
+TÌM: từ dòng `  const server = app.listen(PORT, '0.0.0.0', () => {` đến HẾT FILE (gồm cả khối `startServer().catch(...)` ở cuối). Thay toàn bộ đoạn đó bằng:
+<<<MÃ MỚI
+  return app;
+}
+
+async function startServer() {
+  const app = await buildApp();
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  });
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
+  server.keepAliveTimeout = 135_000;
+}
+
+// Trên Vercel không tự lắng nghe cổng (Vercel gọi thẳng vào app đã đóng gói).
+if (!process.env.VERCEL && !process.env.RA_DE_NO_LISTEN) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+>>>HẾT MÃ MỚI
+
+PHẦN 4 — SỬA src/App.tsx (6 chỗ nhỏ):
+
+CHỖ SỬA — trong khối import { ... } from 'lucide-react' ở đầu file, thêm `Cloud,` ngay TRƯỚC dòng `FilePenLine,` đầu tiên
+TÌM (đoạn có sẵn):
+  FilePenLine,
+<<<MÃ MỚI
+  Cloud,
+  FilePenLine,
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — thêm import
+TÌM (đoạn có sẵn):
+import { StyleProfileView } from './components/StyleProfileView.tsx';
+<<<MÃ MỚI
+import { StyleProfileView } from './components/StyleProfileView.tsx';
+import { CloudSaveView } from './components/CloudSaveView.tsx';
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — kiểu TabKey
+TÌM (đoạn có sẵn):
+  | 'phong_cach';
+<<<MÃ MỚI
+  | 'phong_cach'
+  | 'luu_mang';
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — bảng TEN_TRANG
+TÌM (đoạn có sẵn):
+    phong_cach: ['Thư viện', 'Hồ sơ phong cách'],
+<<<MÃ MỚI
+    phong_cach: ['Thư viện', 'Hồ sơ phong cách'],
+    luu_mang: ['Thư viện', 'Lưu trên mạng'],
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — mục menu: thêm khối mới ngay SAU khối có `id: 'phong_cach'` (sau dấu `},` đóng khối đó, trước `],` đóng nhóm Thư viện)
+TÌM (đoạn có sẵn):
+          onChon: () => setActiveTab('phong_cach'),
+        },
+<<<MÃ MỚI
+          onChon: () => setActiveTab('phong_cach'),
+        },
+        {
+          id: 'luu_mang',
+          nhan: 'Lưu trên mạng',
+          Icon: Cloud,
+          dangChon: activeTab === 'luu_mang',
+          testId: 'nav-luu-mang-tab',
+          onChon: () => setActiveTab('luu_mang'),
+        },
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — nội dung trang: thay dòng mở đầu của chuỗi điều kiện
+TÌM (đoạn có sẵn):
+        {activeTab === 'phong_cach' ? (
+<<<MÃ MỚI
+        {activeTab === 'luu_mang' ? (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('soan_de')}
+              className="btn-ghost px-2.5 py-1.5 text-xs cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              Quay lại Soạn câu hỏi
+            </button>
+            <CloudSaveView />
+          </div>
+        ) : activeTab === 'phong_cach' ? (
+>>>HẾT MÃ MỚI
+
+----------------------------------------------------------------------------------------------------
+KIỂM TRA KẾT THÚC
+----------------------------------------------------------------------------------------------------
+Chạy: npm install, rồi npx tsc --noEmit (phải sạch), npm run build (thành công).
+Kiểm tra trong AI Studio: (1) app vẫn chạy bình thường; (2) menu bên trái, nhóm "Thư viện" có thêm "Lưu trên mạng"; bấm vào thấy khung vàng "Chưa kết nối Firebase" (đúng, vì chưa nhập 4 biến VITE_FIREBASE_*). Sau đó dùng "Save to GitHub" để đưa lên GitHub rồi làm theo tài liệu hướng dẫn Vercel/Firebase. Báo lại "15 xong".

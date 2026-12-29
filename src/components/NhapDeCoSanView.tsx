@@ -44,6 +44,7 @@ import {
 import type { CheDoNhap } from '../utils/examImport.ts';
 import { chayVeHinhTheoDanhSach, taoViecVeHinh, type KetThucVeHinh } from '../utils/figureBatchClient.ts';
 import { docAnhTungTrang, ghepKetQuaTrang, type KetThucDocTrang } from '../utils/pageImportClient.ts';
+import { veAnhCacTrangPdf } from '../utils/pdfPageImages.ts';
 import { quetHinhTuTrang } from '../utils/figureScan.ts';
 
 export interface NhapDeCoSanViewProps {
@@ -110,6 +111,8 @@ export function NhapDeCoSanView({
   const trangCuaCauRef = useRef<number[]>([]);
   // Bước 12: câu -> các trang PDF (ảnh trang) chứa câu, dùng làm nguồn vẽ lại hình khi Word/PDF không có ảnh hình riêng
   const trangPdfCuaCauRef = useRef<number[][]>([]);
+  /** Bước 14: ảnh các trang PDF đã vẽ (chỉ những trang có câu nhắc tới hình). Chỉ số trang bắt đầu từ 0. */
+  const anhTrangPdfRef = useRef<Map<number, AnhNhap>>(new Map());
   const huyRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -126,6 +129,7 @@ export function NhapDeCoSanView({
     theoTrangRef.current = new Map();
     trangCuaCauRef.current = [];
     trangPdfCuaCauRef.current = [];
+    anhTrangPdfRef.current = new Map();
     setLoiTrang(new Map());
     setKetThucTrang(null);
     setLoiHinh(new Map());
@@ -165,7 +169,7 @@ export function NhapDeCoSanView({
     if (a) return [a];
     // Word/PDF có chữ: dùng ảnh trang PDF chứa câu (quét hình)
     const tp = trangPdfCuaCauRef.current[i];
-    if (b?.coHinh && tp?.length && nguon) return tp.map((x) => nguon.trangHinh[x]).filter((x): x is AnhNhap => !!x && !!x.data).slice(0, 2);
+    if (b?.coHinh && tp?.length && nguon) return tp.map((x) => anhTrangPdfRef.current.get(x)).filter((x): x is AnhNhap => !!x && !!x.data).slice(0, 2);
     return [];
   };
   /** Bước 10: vẽ lại hình từng hình một. Hình nào lỗi chỉ báo riêng hình đó; các hình đã vẽ được giữ nguyên. */
@@ -375,6 +379,7 @@ export function NhapDeCoSanView({
     theoTrangRef.current = new Map();
     trangCuaCauRef.current = [];
     trangPdfCuaCauRef.current = [];
+    anhTrangPdfRef.current = new Map();
     if (laDeAnh && cheDo !== 'chi_ma') {
       setKetQua(null);
       setDsCau([]);
@@ -391,14 +396,21 @@ export function NhapDeCoSanView({
       );
       // Bước 12: câu nhắc tới hình mà tệp không có ảnh hình dùng được → gắn ảnh trang PDF chứa câu đó
       let kq = kq0;
-      if (nguon.trangHinh.length > 0) {
+      if (nguon.trangVanBan.length > 0) {
         const q = quetHinhTuTrang(kq0.questions, kq0.bao, nguon);
         trangPdfCuaCauRef.current = q.trangCuaCau;
-        kq = {
-          ...kq0,
-          bao: q.bao,
-          canhBao: q.soCauPhatHien > 0 ? [...kq0.canhBao, `${q.soCauPhatHien} câu nhắc tới hình trong nội dung được đánh dấu có hình; app sẽ quét hình từ ảnh trang PDF để vẽ lại.`] : kq0.canhBao,
-        };
+        const canhBaoThem: string[] = [];
+        // Chỉ vẽ ảnh đúng những trang có câu nhắc tới hình (nhẹ cho điện thoại)
+        const cacTrang = [...new Set(q.trangCuaCau.flat())];
+        if (cacTrang.length > 0 && nguon.pdfBuf) {
+          try {
+            anhTrangPdfRef.current = await veAnhCacTrangPdf(nguon.pdfBuf, cacTrang);
+          } catch (e) {
+            canhBaoThem.push(`Không vẽ được ảnh trang PDF để quét hình (${e instanceof Error ? e.message : 'lỗi không rõ'}); dùng "Nạp hình" ở từng câu.`);
+          }
+        }
+        if (q.soCauPhatHien > 0) canhBaoThem.push(`${q.soCauPhatHien} câu nhắc tới hình trong nội dung được đánh dấu có hình; app sẽ quét hình từ ảnh trang PDF để vẽ lại.`);
+        kq = { ...kq0, bao: q.bao, canhBao: [...kq0.canhBao, ...canhBaoThem] };
       }
       setKetQua(kq);
       setDsCau(kq.questions);

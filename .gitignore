@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+# Tệp do "npm run build:vercel" tạo ra
+server-dist/
+public/tikzjax/
+.vercel
