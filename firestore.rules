@@ -1,9 +1,11 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Mỗi giáo viên chỉ đọc/ghi được ngăn riêng của mình: users/<uid>/backup/...
+    // Mỗi giáo viên chỉ đọc/ghi được ngăn riêng của mình (users/<uid>/backup/...), và phải là email đã xác minh.
     match /users/{uid}/backup/{doc} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
     }
     // Mọi đường dẫn khác: cấm hết.
     match /{document=**} {

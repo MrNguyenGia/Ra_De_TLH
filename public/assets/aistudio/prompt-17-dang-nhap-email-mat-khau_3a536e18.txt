@@ -1,0 +1,1183 @@
+PROMPT BƯỚC 17: ĐĂNG NHẬP GOOGLE + EMAIL/MẬT KHẨU (CÓ XÁC MINH EMAIL)
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build; làm SAU Bước 15 và Bước 16)
+
+BỐI CẢNH: BƯỚC 17 — THÊM ĐĂNG NHẬP BẰNG EMAIL/MẬT KHẨU (CÓ XÁC MINH EMAIL), GIỮ ĐĂNG NHẬP GOOGLE (làm sau Bước 16).
+Quyết định của thầy: dùng Google + email/mật khẩu; KHÔNG dùng đăng nhập ẩn danh; cho phép tự đăng ký; danh sách ALLOWED_EMAILS vẫn là danh sách được phép; màn "Lưu trên mạng" dùng chung đăng nhập với cổng đăng nhập.
+A. Máy chủ (src/utils/firebaseIdToken.ts): LUÔN yêu cầu vé đăng nhập có email VÀ email_verified = true (tài khoản ẩn danh hoặc email chưa xác minh bị từ chối 403). Sau đó, nếu có ALLOWED_EMAILS thì email phải nằm trong danh sách. Mã lỗi mới: khong_co_email, email_chua_xac_minh, email_khong_duoc_phep.
+B. Giao diện: src/utils/authForm.ts (kiểm tra email, mật khẩu >= 8 ký tự có chữ và số), src/components/AuthPanel.tsx (nút Google + form email: đăng nhập / tạo tài khoản / quên mật khẩu; và màn "cần xác minh email" có nút "Tôi đã xác minh", "Gửi lại thư"). LoginGate và CloudSaveView dùng chung hai khối này. firebaseAdapter.ts thêm: dangKyEmail, dangNhapEmail, guiLaiXacMinh, datLaiMatKhau, lamMoiXacMinh và trường daXacMinh; thông báo lỗi tiếng Việt cho các lỗi email/mật khẩu.
+C. firestore.rules: chỉ người đã xác minh email mới đọc/ghi bản sao lưu của chính mình. (Thầy phải dán lại luật này trong Firebase rồi bấm Publish.)
+D. Khi KHÔNG đặt REQUIRE_LOGIN (ví dụ chạy trong AI Studio), app chạy y như cũ, không hiện màn đăng nhập. Không thêm thư viện mới.
+
+QUY TẮC KHI TẠO FILE TỪ PROMPT NÀY
+- Mọi file dưới đây là file mới hoặc GHI ĐÈ toàn bộ: tạo đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu). Không sửa, không "tối ưu", không đổi tên hàm hay tên data-testid.
+- Không sửa file nào khác. Không thêm thư viện (không cần cài lại).
+- Không ghi nội dung câu hỏi, khóa API, mật khẩu, mã đăng nhập (token) hay email người dùng vào nhật ký.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 17
+----------------------------------------------------------------------------------------------------
+GHI ĐÈ / TẠO FILE (chép nguyên văn):
+
+===== FILE: firestore.rules =====
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Mỗi giáo viên chỉ đọc/ghi được ngăn riêng của mình (users/<uid>/backup/...), và phải là email đã xác minh.
+    match /users/{uid}/backup/{doc} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+    // Mọi đường dẫn khác: cấm hết.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+===== HẾT FILE: firestore.rules =====
+
+===== FILE: src/utils/authForm.ts =====
+// Kiểm tra form đăng nhập/đăng ký bằng email trước khi gửi lên Firebase (chạy ở trình duyệt, thuần logic để dễ test).
+export type CheDoEmail = 'dang-nhap' | 'dang-ky';
+
+export const MAT_KHAU_TOI_THIEU = 8;
+
+export function chuanHoaEmail(s: string): string {
+  return s.trim().toLowerCase();
+}
+
+export function emailHopLe(s: string): boolean {
+  const e = chuanHoaEmail(s);
+  return e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+}
+
+export function matKhauManhDu(s: string): boolean {
+  return s.length >= MAT_KHAU_TOI_THIEU && /[A-Za-zÀ-ỹ]/.test(s) && /\d/.test(s);
+}
+
+/** Trả thông báo lỗi tiếng Việt, hoặc null nếu hợp lệ. */
+export function kiemTraFormEmail(che: CheDoEmail, email: string, matKhau: string, nhapLai = ''): string | null {
+  if (!email.trim()) return 'Hãy nhập email.';
+  if (!emailHopLe(email)) return 'Địa chỉ email chưa đúng (ví dụ: ten@gmail.com).';
+  if (!matKhau) return 'Hãy nhập mật khẩu.';
+  if (che === 'dang-ky') {
+    if (!matKhauManhDu(matKhau)) return `Mật khẩu cần ít nhất ${MAT_KHAU_TOI_THIEU} ký tự, gồm cả chữ và số.`;
+    if (matKhau !== nhapLai) return 'Hai lần nhập mật khẩu chưa giống nhau.';
+  }
+  return null;
+}
+===== HẾT FILE: src/utils/authForm.ts =====
+
+===== FILE: src/utils/authForm.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chuanHoaEmail, emailHopLe, kiemTraFormEmail, matKhauManhDu } from './authForm.ts';
+
+test('emailHopLe / chuanHoaEmail', () => {
+  assert.equal(chuanHoaEmail('  Thay.Nguyen@Gmail.COM '), 'thay.nguyen@gmail.com');
+  for (const ok of ['a@b.vn', 'thay.nguyen+rade@gmail.com', ' A@B.CO ']) assert.equal(emailHopLe(ok), true, ok);
+  for (const xau of ['', 'abc', 'a@b', 'a@b.', '@b.com', 'a b@c.com', 'a@@b.com']) assert.equal(emailHopLe(xau), false, xau);
+});
+
+test('matKhauManhDu: ≥ 8 ký tự, có chữ và số', () => {
+  assert.equal(matKhauManhDu('abcd1234'), true);
+  assert.equal(matKhauManhDu('MậtKhẩu2026'), true);
+  assert.equal(matKhauManhDu('abcdefgh'), false);
+  assert.equal(matKhauManhDu('12345678'), false);
+  assert.equal(matKhauManhDu('ab12'), false);
+});
+
+test('kiemTraFormEmail: đăng nhập chỉ cần email + mật khẩu; đăng ký kiểm thêm độ mạnh và nhập lại', () => {
+  assert.equal(kiemTraFormEmail('dang-nhap', 'a@b.vn', 'x'), null);
+  assert.match(kiemTraFormEmail('dang-nhap', '', 'x')!, /nhập email/);
+  assert.match(kiemTraFormEmail('dang-nhap', 'a@b', 'x')!, /email chưa đúng/);
+  assert.match(kiemTraFormEmail('dang-nhap', 'a@b.vn', '')!, /nhập mật khẩu/);
+  assert.match(kiemTraFormEmail('dang-ky', 'a@b.vn', 'yeu')!, /ít nhất 8/);
+  assert.match(kiemTraFormEmail('dang-ky', 'a@b.vn', 'abcd1234', 'abcd12345')!, /chưa giống/);
+  assert.equal(kiemTraFormEmail('dang-ky', 'a@b.vn', 'abcd1234', 'abcd1234'), null);
+});
+===== HẾT FILE: src/utils/authForm.test.ts =====
+
+===== FILE: src/utils/firebaseAdapter.ts =====
+// Bộ nối Firebase (Đăng nhập Google + Firestore) cho cloudStore.ts.
+// Thư viện firebase được nạp theo yêu cầu (import động) nên không làm nặng trang khi chưa dùng.
+// Cấu hình lấy từ biến môi trường VITE_FIREBASE_* (đặt trong Vercel > Settings > Environment Variables).
+import type { KhoDamMay } from './cloudStore.ts';
+
+export interface CauHinhFirebase {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  appId: string;
+}
+
+export function docCauHinhFirebase(env: Record<string, string | undefined>): CauHinhFirebase | null {
+  const ch = {
+    apiKey: (env.VITE_FIREBASE_API_KEY ?? '').trim(),
+    authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN ?? '').trim(),
+    projectId: (env.VITE_FIREBASE_PROJECT_ID ?? '').trim(),
+    appId: (env.VITE_FIREBASE_APP_ID ?? '').trim(),
+  };
+  if (!ch.apiKey || !ch.authDomain || !ch.projectId || !ch.appId) return null;
+  return ch;
+}
+
+export interface NguoiDung {
+  uid: string;
+  email: string | null;
+  ten: string | null;
+  /** Email đã được xác minh (đăng nhập Google luôn là true; email/mật khẩu phải bấm link trong thư). */
+  daXacMinh: boolean;
+}
+
+export interface DichVuFirebase {
+  kho: KhoDamMay;
+  dangNhapGoogle(): Promise<NguoiDung>;
+  /** Tạo tài khoản bằng email + mật khẩu và gửi thư xác minh. Người dùng đăng nhập luôn nhưng chưa được dùng AI cho tới khi xác minh. */
+  dangKyEmail(email: string, matKhau: string): Promise<NguoiDung>;
+  dangNhapEmail(email: string, matKhau: string): Promise<NguoiDung>;
+  /** Gửi lại thư xác minh cho người đang đăng nhập. */
+  guiLaiXacMinh(): Promise<void>;
+  /** Gửi thư đặt lại mật khẩu (Firebase không báo email có tồn tại hay không). */
+  datLaiMatKhau(email: string): Promise<void>;
+  /** Tải lại hồ sơ + làm mới vé đăng nhập sau khi người dùng bấm link xác minh. Trả hồ sơ mới. */
+  lamMoiXacMinh(): Promise<NguoiDung | null>;
+  dangXuat(): Promise<void>;
+  /** Vé đăng nhập (ID token) để gửi cho máy chủ; null nếu chưa đăng nhập. Tự làm mới khi sắp hết hạn. */
+  layToken(): Promise<string | null>;
+  /** Gọi ngay khi biết trạng thái đăng nhập, và mỗi khi thay đổi. Trả hàm hủy theo dõi. */
+  theoDoi(cb: (u: NguoiDung | null) => void): () => void;
+}
+
+export async function khoiTaoFirebase(cfg: CauHinhFirebase): Promise<DichVuFirebase> {
+  const [{ initializeApp, getApps, getApp }, auth, fs] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/auth'),
+    import('firebase/firestore'),
+  ]);
+  const app = getApps().length ? getApp() : initializeApp(cfg);
+  const xacThuc = auth.getAuth(app);
+  const db = fs.getFirestore(app);
+  const chuyen = (
+    u: { uid: string; email: string | null; displayName: string | null; emailVerified: boolean } | null,
+  ): NguoiDung | null => (u ? { uid: u.uid, email: u.email, ten: u.displayName, daXacMinh: u.emailVerified } : null);
+  // users/{uid}/backup/{ten}
+  const tham = (uid: string, ten: string) => fs.doc(db, 'users', uid, 'backup', ten);
+
+  return {
+    kho: {
+      async ghi(uid, ten, duLieu) {
+        await fs.setDoc(tham(uid, ten), duLieu);
+      },
+      async doc(uid, ten) {
+        const s = await fs.getDoc(tham(uid, ten));
+        return s.exists() ? (s.data() as Record<string, unknown>) : null;
+      },
+      async xoa(uid, ten) {
+        await fs.deleteDoc(tham(uid, ten));
+      },
+    },
+    async dangNhapGoogle() {
+      const kq = await auth.signInWithPopup(xacThuc, new auth.GoogleAuthProvider());
+      return chuyen(kq.user)!;
+    },
+    async dangKyEmail(email, matKhau) {
+      const kq = await auth.createUserWithEmailAndPassword(xacThuc, email, matKhau);
+      try {
+        await auth.sendEmailVerification(kq.user);
+      } catch {
+        // tài khoản đã tạo; người dùng có thể bấm "Gửi lại thư xác minh"
+      }
+      return chuyen(kq.user)!;
+    },
+    async dangNhapEmail(email, matKhau) {
+      const kq = await auth.signInWithEmailAndPassword(xacThuc, email, matKhau);
+      return chuyen(kq.user)!;
+    },
+    async guiLaiXacMinh() {
+      const u = xacThuc.currentUser;
+      if (!u) throw Object.assign(new Error('Chưa đăng nhập'), { code: 'auth/no-current-user' });
+      await auth.sendEmailVerification(u);
+    },
+    async datLaiMatKhau(email) {
+      await auth.sendPasswordResetEmail(xacThuc, email);
+    },
+    async lamMoiXacMinh() {
+      const u = xacThuc.currentUser;
+      if (!u) return null;
+      await u.reload();
+      await u.getIdToken(true); // lấy vé mới để có dấu email_verified
+      return chuyen(xacThuc.currentUser);
+    },
+    async dangXuat() {
+      await auth.signOut(xacThuc);
+    },
+    async layToken() {
+      const u = xacThuc.currentUser;
+      return u ? await u.getIdToken() : null;
+    },
+    theoDoi(cb) {
+      return auth.onAuthStateChanged(xacThuc, (u) => cb(chuyen(u)));
+    },
+  };
+}
+
+/** Dịch mã lỗi Firebase thường gặp sang tiếng Việt kèm cách xử lý. */
+export function dichLoiFirebase(e: unknown): string {
+  const ma = (e as { code?: string } | null)?.code ?? '';
+  const msg = e instanceof Error ? e.message : String(e);
+  if (ma === 'auth/unauthorized-domain')
+    return 'Tên miền của trang web chưa được cho phép đăng nhập. Vào Firebase > Authentication > Settings > Authorized domains, bấm "Add domain" và thêm tên miền (ví dụ ten-app.vercel.app).';
+  if (ma === 'auth/popup-blocked') return 'Trình duyệt đã chặn cửa sổ đăng nhập. Hãy cho phép cửa sổ bật lên (pop-up) cho trang này rồi bấm lại.';
+  if (ma === 'auth/popup-closed-by-user' || ma === 'auth/cancelled-popup-request') return 'Thầy đã đóng cửa sổ đăng nhập trước khi hoàn tất.';
+  if (ma === 'auth/operation-not-allowed')
+    return 'Cách đăng nhập này chưa được bật. Vào Firebase > Authentication > Sign-in method, bật Google hoặc Email/Password (Enable) rồi Save.';
+  if (ma === 'auth/email-already-in-use') return 'Email này đã có tài khoản. Hãy chuyển sang "Đăng nhập" (hoặc dùng "Quên mật khẩu").';
+  if (ma === 'auth/invalid-email') return 'Địa chỉ email chưa đúng.';
+  if (ma === 'auth/weak-password') return 'Mật khẩu quá yếu. Dùng ít nhất 8 ký tự, có cả chữ và số.';
+  if (ma === 'auth/wrong-password' || ma === 'auth/invalid-credential' || ma === 'auth/user-not-found' || ma === 'auth/invalid-login-credentials')
+    return 'Email hoặc mật khẩu chưa đúng. Nếu chưa có tài khoản, hãy chọn "Tạo tài khoản"; nếu quên mật khẩu, bấm "Quên mật khẩu?".';
+  if (ma === 'auth/user-disabled') return 'Tài khoản này đã bị khóa trong Firebase.';
+  if (ma === 'auth/too-many-requests') return 'Thử quá nhiều lần. Vui lòng đợi vài phút rồi thử lại.';
+  if (ma === 'auth/missing-password') return 'Chưa nhập mật khẩu.';
+  if (ma === 'auth/requires-recent-login') return 'Cần đăng nhập lại để thực hiện thao tác này.';
+  if (ma === 'auth/network-request-failed' || ma === 'unavailable') return 'Mất kết nối mạng. Thầy kiểm tra Wi-Fi/4G rồi thử lại.';
+  if (ma === 'permission-denied')
+    return 'Firestore từ chối quyền ghi/đọc. Kiểm tra: (1) đã dán đúng Rules và bấm Publish; (2) đã tạo Firestore Database; (3) đang đăng nhập đúng tài khoản.';
+  if (ma === 'resource-exhausted') return 'Đã dùng hết hạn mức miễn phí trong ngày của Firebase (sẽ được làm mới hôm sau). Thử lại sau.';
+  if (ma === 'failed-precondition' || /database.*(not found|does not exist)/i.test(msg))
+    return 'Chưa tạo cơ sở dữ liệu Firestore. Vào Firebase > Build > Firestore Database > Create database.';
+  return `Lỗi Firebase${ma ? ` (${ma})` : ''}: ${msg}`;
+}
+===== HẾT FILE: src/utils/firebaseAdapter.ts =====
+
+===== FILE: src/utils/firebaseIdToken.ts =====
+// Kiểm tra "vé đăng nhập" (Firebase ID token) ở MÁY CHỦ để chỉ người đã đăng nhập mới dùng được các lệnh /api (gọi AI).
+// Không cần khóa bí mật: token do Firebase ký, máy chủ kiểm tra chữ ký bằng khóa công khai của Google.
+//
+// Cách bật (biến môi trường trên Vercel / máy chủ):
+//   REQUIRE_LOGIN=1                  bật chế độ bắt buộc đăng nhập
+//   FIREBASE_PROJECT_ID=...          (không đặt thì dùng VITE_FIREBASE_PROJECT_ID)
+//   ALLOWED_EMAILS=a@gmail.com,b@gmail.com   (tùy chọn, NÊN đặt) chỉ các email này được dùng; luôn yêu cầu email đã xác minh
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
+
+export const JWKS_MAC_DINH = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+/** Các đường dẫn /api luôn mở (không chứa dữ liệu, không gọi AI). */
+export const DUONG_DAN_MO = new Set(['/health', '/queue-status', '/auth-config']);
+
+export interface CauHinhDangNhap {
+  batBuoc: boolean;
+  projectId: string;
+  emailChoPhep: string[]; // chữ thường; rỗng = mọi tài khoản Google đã đăng nhập
+  jwksUrl: string;
+}
+
+export function docCauHinhDangNhap(env: Record<string, string | undefined>): CauHinhDangNhap {
+  const bat = (env.REQUIRE_LOGIN ?? '').trim().toLowerCase();
+  return {
+    batBuoc: bat === '1' || bat === 'true' || bat === 'yes',
+    projectId: (env.FIREBASE_PROJECT_ID || env.VITE_FIREBASE_PROJECT_ID || '').trim(),
+    emailChoPhep: (env.ALLOWED_EMAILS ?? '')
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    jwksUrl: (env.FIREBASE_JWKS_URL || JWKS_MAC_DINH).trim(),
+  };
+}
+
+export type KetQuaXacThuc =
+  | { ok: true; uid: string; email: string | null }
+  | { ok: false; trangThai: 401 | 403 | 503; ma: string; lyDo: string };
+
+export function layBearer(header: string | string[] | undefined): string | null {
+  const h = Array.isArray(header) ? header[0] : header;
+  if (!h) return null;
+  const m = /^Bearer\s+([A-Za-z0-9._~+/=-]+)$/i.exec(h.trim());
+  return m ? m[1] : null;
+}
+
+const boKhoaTheoUrl = new Map<string, JWTVerifyGetKey>();
+function layBoKhoa(url: string): JWTVerifyGetKey {
+  let k = boKhoaTheoUrl.get(url);
+  if (!k) {
+    k = createRemoteJWKSet(new URL(url), { cooldownDuration: 30_000, cacheMaxAge: 3_600_000 });
+    boKhoaTheoUrl.set(url, k);
+  }
+  return k;
+}
+
+export async function xacThucIdToken(
+  token: string | null,
+  cfg: CauHinhDangNhap,
+  boKhoa?: JWTVerifyGetKey,
+): Promise<KetQuaXacThuc> {
+  if (!cfg.projectId) {
+    return { ok: false, trangThai: 503, ma: 'thieu_cau_hinh', lyDo: 'Máy chủ bật yêu cầu đăng nhập nhưng chưa khai FIREBASE_PROJECT_ID.' };
+  }
+  if (!token) return { ok: false, trangThai: 401, ma: 'chua_dang_nhap', lyDo: 'Cần đăng nhập Google để dùng chức năng này.' };
+  try {
+    const { payload } = await jwtVerify(token, boKhoa ?? layBoKhoa(cfg.jwksUrl), {
+      issuer: `https://securetoken.google.com/${cfg.projectId}`,
+      audience: cfg.projectId,
+      algorithms: ['RS256'],
+    });
+    const uid = typeof payload.sub === 'string' ? payload.sub : '';
+    if (!uid || uid.length > 128) return { ok: false, trangThai: 401, ma: 'token_sai', lyDo: 'Phiên đăng nhập không hợp lệ.' };
+    const email = typeof payload.email === 'string' ? payload.email.toLowerCase() : null;
+    // Luôn yêu cầu email đã xác minh: chặn tài khoản ẩn danh (không có email) và email tự đăng ký chưa bấm link xác minh.
+    if (!email) {
+      return { ok: false, trangThai: 403, ma: 'khong_co_email', lyDo: 'Tài khoản này không có email (ví dụ đăng nhập ẩn danh) nên không được dùng ứng dụng.' };
+    }
+    if (payload.email_verified !== true) {
+      return { ok: false, trangThai: 403, ma: 'email_chua_xac_minh', lyDo: `Email ${email} chưa được xác minh. Hãy bấm liên kết trong thư xác minh rồi tải lại trang.` };
+    }
+    if (cfg.emailChoPhep.length > 0 && !cfg.emailChoPhep.includes(email)) {
+      return { ok: false, trangThai: 403, ma: 'email_khong_duoc_phep', lyDo: `Tài khoản ${email} chưa được cấp quyền dùng ứng dụng này.` };
+    }
+    return { ok: true, uid, email };
+  } catch (e) {
+    const ma = (e as { code?: string } | null)?.code ?? '';
+    if (ma === 'ERR_JWT_EXPIRED') return { ok: false, trangThai: 401, ma: 'het_han', lyDo: 'Phiên đăng nhập đã hết hạn, hãy tải lại trang.' };
+    if (ma === 'ERR_JWKS_TIMEOUT') {
+      return { ok: false, trangThai: 503, ma: 'khong_lay_duoc_khoa', lyDo: 'Chưa kiểm tra được đăng nhập (mạng tới Google). Thử lại sau ít phút.' };
+    }
+    if (e instanceof TypeError || /fetch|network|ENOTFOUND|ECONN/i.test(String((e as Error)?.message))) {
+      return { ok: false, trangThai: 503, ma: 'khong_lay_duoc_khoa', lyDo: 'Chưa kiểm tra được đăng nhập (mạng tới Google). Thử lại sau ít phút.' };
+    }
+    return { ok: false, trangThai: 401, ma: 'token_sai', lyDo: 'Phiên đăng nhập không hợp lệ. Hãy đăng nhập lại.' };
+  }
+}
+
+// Kiểu tối thiểu để không phụ thuộc express khi test
+interface Req { method: string; path: string; headers: Record<string, string | string[] | undefined> }
+interface Res { status(n: number): Res; json(b: unknown): unknown; setHeader(k: string, v: string): unknown }
+type Next = () => void;
+
+/** Gắn bằng app.use('/api', taoMiddlewareDangNhap(cfg)) TRƯỚC express.json() để kẻ lạ không bắt máy chủ đọc dữ liệu lớn. */
+export function taoMiddlewareDangNhap(cfg: CauHinhDangNhap, boKhoa?: JWTVerifyGetKey) {
+  return async (req: Req, res: Res, next: Next) => {
+    if (!cfg.batBuoc) return next();
+    if (req.method === 'OPTIONS' || DUONG_DAN_MO.has(req.path)) return next();
+    const kq = await xacThucIdToken(layBearer(req.headers.authorization), cfg, boKhoa);
+    if (kq.ok) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(kq.trangThai).json({ error: kq.lyDo, code: kq.ma });
+  };
+}
+===== HẾT FILE: src/utils/firebaseIdToken.ts =====
+
+===== FILE: src/utils/firebaseIdToken.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SignJWT, generateKeyPair, createLocalJWKSet, exportJWK } from 'jose';
+import {
+  docCauHinhDangNhap,
+  layBearer,
+  taoMiddlewareDangNhap,
+  xacThucIdToken,
+  type CauHinhDangNhap,
+} from './firebaseIdToken.ts';
+
+const PID = 'ra-de-thay-nguyen';
+const cfg = (o: Partial<CauHinhDangNhap> = {}): CauHinhDangNhap => ({ batBuoc: true, projectId: PID, emailChoPhep: [], jwksUrl: 'x', ...o });
+
+async function dungKhoa() {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
+  const khac = await generateKeyPair('RS256');
+  return { privateKey, khac: khac.privateKey, boKhoa: createLocalJWKSet({ keys: [jwk] }) };
+}
+async function kyToken(key: CryptoKey, o: { iss?: string; aud?: string; sub?: string; exp?: string | number; email?: string; verified?: boolean; kid?: string } = {}) {
+  const j = new SignJWT({ ...(o.email ? { email: o.email, email_verified: o.verified ?? true } : {}) })
+    .setProtectedHeader({ alg: 'RS256', kid: o.kid ?? 'k1' })
+    .setIssuedAt()
+    .setIssuer(o.iss ?? `https://securetoken.google.com/${PID}`)
+    .setAudience(o.aud ?? PID)
+    .setExpirationTime(o.exp ?? '1h');
+  if (o.sub !== '') j.setSubject(o.sub ?? 'uid-1');
+  return j.sign(key);
+}
+
+test('docCauHinhDangNhap: đọc biến môi trường, danh sách email chuẩn hóa', () => {
+  assert.equal(docCauHinhDangNhap({}).batBuoc, false);
+  const c = docCauHinhDangNhap({ REQUIRE_LOGIN: '1', VITE_FIREBASE_PROJECT_ID: 'p1', ALLOWED_EMAILS: ' A@Gmail.com, b@gmail.com;  c@x.vn ' });
+  assert.equal(c.batBuoc, true);
+  assert.equal(c.projectId, 'p1');
+  assert.deepEqual(c.emailChoPhep, ['a@gmail.com', 'b@gmail.com', 'c@x.vn']);
+  assert.equal(docCauHinhDangNhap({ REQUIRE_LOGIN: 'true', FIREBASE_PROJECT_ID: 'p2', VITE_FIREBASE_PROJECT_ID: 'p1' }).projectId, 'p2');
+  assert.equal(docCauHinhDangNhap({ REQUIRE_LOGIN: '0' }).batBuoc, false);
+});
+
+test('layBearer', () => {
+  assert.equal(layBearer('Bearer abc.def.ghi'), 'abc.def.ghi');
+  assert.equal(layBearer('bearer abc.def.ghi'), 'abc.def.ghi');
+  assert.equal(layBearer('Basic abc'), null);
+  assert.equal(layBearer(undefined), null);
+  assert.equal(layBearer('Bearer '), null);
+});
+
+test('token hợp lệ được chấp nhận; trả uid và email chữ thường', async () => {
+  const { privateKey, boKhoa } = await dungKhoa();
+  const t = await kyToken(privateKey, { email: 'Thay.Nguyen@Gmail.com' });
+  const kq = await xacThucIdToken(t, cfg(), boKhoa);
+  assert.deepEqual(kq, { ok: true, uid: 'uid-1', email: 'thay.nguyen@gmail.com' });
+});
+
+test('từ chối: không có token, sai chữ ký, hết hạn, sai dự án, sai nơi cấp, thiếu sub', async () => {
+  const { privateKey, khac, boKhoa } = await dungKhoa();
+  const loi = async (t: string | null, c = cfg()) => {
+    const k = await xacThucIdToken(t, c, boKhoa);
+    assert.equal(k.ok, false);
+    return k as Extract<typeof k, { ok: false }>;
+  };
+  assert.equal((await loi(null)).trangThai, 401);
+  assert.equal((await loi('khong.phai.token')).trangThai, 401);
+  assert.equal((await loi(await kyToken(khac))).trangThai, 401, 'ký bằng khóa lạ');
+  const hetHan = await loi(await kyToken(privateKey, { exp: Math.floor(Date.now() / 1000) - 3600 }));
+  assert.equal(hetHan.ma, 'het_han');
+  assert.equal((await loi(await kyToken(privateKey, { aud: 'du-an-khac' }))).trangThai, 401);
+  assert.equal((await loi(await kyToken(privateKey, { iss: 'https://securetoken.google.com/du-an-khac' }))).trangThai, 401);
+  assert.equal((await loi(await kyToken(privateKey, { iss: 'https://evil.example.com' }))).trangThai, 401);
+  assert.equal((await loi(await kyToken(privateKey, { sub: '' }))).trangThai, 401);
+  assert.equal((await loi(await kyToken(privateKey), cfg({ projectId: '' }))).trangThai, 503, 'thiếu FIREBASE_PROJECT_ID thì khóa chặt');
+});
+
+test('token "alg none" hoặc HS256 không qua được', async () => {
+  const { boKhoa } = await dungKhoa();
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const payload = { iss: `https://securetoken.google.com/${PID}`, aud: PID, sub: 'x', exp: Math.floor(Date.now() / 1000) + 3600 };
+  const none = `${b64({ alg: 'none', typ: 'JWT' })}.${b64(payload)}.`;
+  assert.equal((await xacThucIdToken(none, cfg(), boKhoa)).ok, false);
+  const hs = await new SignJWT(payload).setProtectedHeader({ alg: 'HS256', kid: 'k1' }).sign(new TextEncoder().encode('secret-secret-secret-secret-1234'));
+  assert.equal((await xacThucIdToken(hs, cfg(), boKhoa)).ok, false);
+});
+
+test('danh sách email: chỉ email có trong danh sách và đã xác minh', async () => {
+  const { privateKey, boKhoa } = await dungKhoa();
+  const c = cfg({ emailChoPhep: ['thay@gmail.com'] });
+  assert.equal((await xacThucIdToken(await kyToken(privateKey, { email: 'THAY@gmail.com' }), c, boKhoa)).ok, true);
+  const la = await xacThucIdToken(await kyToken(privateKey, { email: 'la@gmail.com' }), c, boKhoa);
+  assert.equal(la.ok, false);
+  assert.equal((la as { trangThai: number }).trangThai, 403);
+  const chuaXm = await xacThucIdToken(await kyToken(privateKey, { email: 'thay@gmail.com', verified: false }), c, boKhoa);
+  assert.equal(chuaXm.ok, false);
+  assert.equal((await xacThucIdToken(await kyToken(privateKey), c, boKhoa)).ok, false, 'token không có email');
+});
+
+test('luôn yêu cầu email đã xác minh, kể cả khi không đặt ALLOWED_EMAILS (chặn ẩn danh và email tự đăng ký chưa xác minh)', async () => {
+  const { privateKey, boKhoa } = await dungKhoa();
+  const c = cfg();
+  const an = await xacThucIdToken(await kyToken(privateKey), c, boKhoa);
+  assert.equal(an.ok, false);
+  assert.equal((an as { ma: string }).ma, 'khong_co_email');
+  const chua = await xacThucIdToken(await kyToken(privateKey, { email: 'ai.do@gmail.com', verified: false }), c, boKhoa);
+  assert.equal(chua.ok, false);
+  assert.equal((chua as { ma: string; trangThai: number }).ma, 'email_chua_xac_minh');
+  assert.equal((chua as { trangThai: number }).trangThai, 403);
+  assert.equal((await xacThucIdToken(await kyToken(privateKey, { email: 'ai.do@gmail.com', verified: true }), c, boKhoa)).ok, true);
+});
+
+test('middleware: tắt thì cho qua; bật thì chặn /api/* trừ đường dẫn mở', async () => {
+  const { privateKey, boKhoa } = await dungKhoa();
+  const chay = async (c: CauHinhDangNhap, method: string, path: string, auth?: string) => {
+    let next = false;
+    let status = 200;
+    let body: unknown = null;
+    const res = { status(n: number) { status = n; return res; }, json(b: unknown) { body = b; return res; }, setHeader() { return res; } };
+    await taoMiddlewareDangNhap(c, boKhoa)({ method, path, headers: auth ? { authorization: auth } : {} }, res, () => { next = true; });
+    return { next, status, body };
+  };
+  assert.equal((await chay(cfg({ batBuoc: false }), 'POST', '/generate-questions')).next, true);
+  const chan = await chay(cfg(), 'POST', '/generate-questions');
+  assert.equal(chan.next, false);
+  assert.equal(chan.status, 401);
+  assert.equal((await chay(cfg(), 'GET', '/health')).next, true);
+  assert.equal((await chay(cfg(), 'GET', '/queue-status')).next, true);
+  assert.equal((await chay(cfg(), 'GET', '/auth-config')).next, true);
+  assert.equal((await chay(cfg(), 'OPTIONS', '/generate-questions')).next, true);
+  const t = await kyToken(privateKey, { email: 'a@gmail.com' });
+  assert.equal((await chay(cfg(), 'POST', '/generate-questions', `Bearer ${t}`)).next, true);
+  assert.equal((await chay(cfg(), 'POST', '/generate-questions', `Bearer ${t}x`)).next, false);
+  const lo = await chay(cfg({ emailChoPhep: ['khac@gmail.com'] }), 'GET', '/auth-check', `Bearer ${t}`);
+  assert.equal(lo.status, 403);
+  assert.equal((await chay(cfg(), 'GET', '/auth-check')).next, false, 'auth-check phải đăng nhập');
+});
+===== HẾT FILE: src/utils/firebaseIdToken.test.ts =====
+
+===== FILE: src/components/AuthPanel.tsx =====
+import { useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, LogIn, LogOut, MailCheck, UserPlus } from 'lucide-react';
+import { chuanHoaEmail, kiemTraFormEmail, MAT_KHAU_TOI_THIEU, type CheDoEmail } from '../utils/authForm.ts';
+import { dichLoiFirebase, type DichVuFirebase, type NguoiDung } from '../utils/firebaseAdapter.ts';
+
+/** Khung đăng nhập dùng chung: Google + email/mật khẩu (đăng nhập, tạo tài khoản, quên mật khẩu). */
+export function AuthPanel({
+  dv,
+  testIdGoogle,
+  onNguoi,
+}: {
+  dv: DichVuFirebase;
+  testIdGoogle: string;
+  onNguoi: (u: NguoiDung) => void;
+}) {
+  const [che, setChe] = useState<CheDoEmail>('dang-nhap');
+  const [email, setEmail] = useState('');
+  const [matKhau, setMatKhau] = useState('');
+  const [nhapLai, setNhapLai] = useState('');
+  const [dangLam, setDangLam] = useState(false);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [thongBao, setThongBao] = useState<string | null>(null);
+
+  const chay = async (viec: () => Promise<void>) => {
+    setDangLam(true);
+    setLoi(null);
+    setThongBao(null);
+    try {
+      await viec();
+    } catch (e) {
+      setLoi(dichLoiFirebase(e));
+    } finally {
+      setDangLam(false);
+    }
+  };
+
+  const gui = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const sai = kiemTraFormEmail(che, email, matKhau, nhapLai);
+    if (sai) {
+      setLoi(sai);
+      setThongBao(null);
+      return;
+    }
+    void chay(async () => {
+      const u = che === 'dang-ky' ? await dv.dangKyEmail(chuanHoaEmail(email), matKhau) : await dv.dangNhapEmail(chuanHoaEmail(email), matKhau);
+      onNguoi(u);
+    });
+  };
+
+  const quen = () =>
+    void chay(async () => {
+      const sai = kiemTraFormEmail('dang-nhap', email, 'x');
+      if (sai && !/mật khẩu/.test(sai)) throw Object.assign(new Error(sai), { code: 'form' });
+      await dv.datLaiMatKhau(chuanHoaEmail(email));
+      setThongBao('Nếu email này đã có tài khoản, Firebase vừa gửi thư đặt lại mật khẩu. Hãy kiểm tra hộp thư (cả mục Spam).');
+    });
+
+  return (
+    <div className="space-y-3" data-testid="auth-panel">
+      <button
+        type="button"
+        onClick={() =>
+          void chay(async () => {
+            onNguoi(await dv.dangNhapGoogle());
+          })
+        }
+        disabled={dangLam}
+        data-testid={testIdGoogle}
+        className="btn-primary w-full px-4 py-2.5 text-sm cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-50"
+      >
+        <LogIn className="w-4 h-4" aria-hidden="true" />
+        Đăng nhập bằng Google
+      </button>
+
+      <div className="flex items-center gap-3 text-xs text-slate-500" aria-hidden="true">
+        <span className="h-px flex-1 bg-slate-200" />
+        hoặc dùng email
+        <span className="h-px flex-1 bg-slate-200" />
+      </div>
+
+      <form onSubmit={gui} className="space-y-2" noValidate>
+        <label className="block text-xs text-slate-600">
+          Email
+          <input
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            data-testid="auth-email"
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+          />
+        </label>
+        <label className="block text-xs text-slate-600">
+          Mật khẩu
+          <input
+            type="password"
+            autoComplete={che === 'dang-ky' ? 'new-password' : 'current-password'}
+            value={matKhau}
+            onChange={(e) => setMatKhau(e.target.value)}
+            data-testid="auth-matkhau"
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+          />
+        </label>
+        {che === 'dang-ky' ? (
+          <>
+            <label className="block text-xs text-slate-600">
+              Nhập lại mật khẩu
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={nhapLai}
+                onChange={(e) => setNhapLai(e.target.value)}
+                data-testid="auth-matkhau2"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </label>
+            <p className="text-xs text-slate-500">Mật khẩu ít nhất {MAT_KHAU_TOI_THIEU} ký tự, gồm cả chữ và số. Sau khi tạo, Firebase gửi thư xác minh tới email của thầy cô.</p>
+          </>
+        ) : null}
+        <button
+          type="submit"
+          disabled={dangLam}
+          data-testid="auth-gui"
+          className="btn-ghost w-full px-4 py-2.5 text-sm cursor-pointer inline-flex items-center justify-center gap-2 border border-slate-300 disabled:opacity-50"
+        >
+          {che === 'dang-ky' ? <UserPlus className="w-4 h-4" aria-hidden="true" /> : <LogIn className="w-4 h-4" aria-hidden="true" />}
+          {che === 'dang-ky' ? 'Tạo tài khoản' : 'Đăng nhập bằng email'}
+        </button>
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => {
+            setChe(che === 'dang-nhap' ? 'dang-ky' : 'dang-nhap');
+            setLoi(null);
+            setThongBao(null);
+          }}
+          data-testid="auth-chuyen-che-do"
+          className="text-blue-700 underline cursor-pointer"
+        >
+          {che === 'dang-nhap' ? 'Chưa có tài khoản? Tạo tài khoản' : 'Đã có tài khoản? Đăng nhập'}
+        </button>
+        {che === 'dang-nhap' ? (
+          <button type="button" onClick={quen} disabled={dangLam} data-testid="auth-quen" className="text-blue-700 underline cursor-pointer disabled:opacity-50">
+            Quên mật khẩu?
+          </button>
+        ) : null}
+      </div>
+
+      {thongBao ? (
+        <p className="flex items-start gap-2 text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3" role="status" data-testid="auth-thong-bao">
+          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {thongBao}
+        </p>
+      ) : null}
+      {loi ? (
+        <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="auth-loi">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {loi}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Hiện khi đã đăng nhập bằng email/mật khẩu nhưng chưa bấm link xác minh trong thư. */
+export function XacMinhEmailPanel({
+  dv,
+  nguoi,
+  onNguoi,
+}: {
+  dv: DichVuFirebase;
+  nguoi: NguoiDung;
+  onNguoi: (u: NguoiDung) => void;
+}) {
+  const [dangLam, setDangLam] = useState(false);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [thongBao, setThongBao] = useState<string | null>(null);
+  const [choGuiLai, setChoGuiLai] = useState(0);
+  const dangKiemRef = useRef(false);
+
+  const kiem = async (imLang: boolean) => {
+    if (dangKiemRef.current) return;
+    dangKiemRef.current = true;
+    if (!imLang) {
+      setDangLam(true);
+      setLoi(null);
+      setThongBao(null);
+    }
+    try {
+      const u = await dv.lamMoiXacMinh();
+      if (u && u.daXacMinh) onNguoi({ ...u });
+      else if (!imLang) setLoi('Chưa thấy xác minh. Hãy mở thư từ Firebase (xem cả mục Spam), bấm vào liên kết, rồi bấm lại nút này.');
+    } catch (e) {
+      if (!imLang) setLoi(dichLoiFirebase(e));
+    } finally {
+      dangKiemRef.current = false;
+      if (!imLang) setDangLam(false);
+    }
+  };
+
+  // Quay lại trình duyệt sau khi bấm link trong ứng dụng thư: tự kiểm tra lại
+  useEffect(() => {
+    const khiQuayLai = () => {
+      if (document.visibilityState === 'visible') void kiem(true);
+    };
+    document.addEventListener('visibilitychange', khiQuayLai);
+    window.addEventListener('focus', khiQuayLai);
+    return () => {
+      document.removeEventListener('visibilitychange', khiQuayLai);
+      window.removeEventListener('focus', khiQuayLai);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dv]);
+
+  useEffect(() => {
+    if (choGuiLai <= 0) return;
+    const t = window.setTimeout(() => setChoGuiLai((n) => n - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [choGuiLai]);
+
+  const guiLai = async () => {
+    setDangLam(true);
+    setLoi(null);
+    setThongBao(null);
+    try {
+      await dv.guiLaiXacMinh();
+      setThongBao('Đã gửi lại thư xác minh. Kiểm tra hộp thư (cả mục Spam).');
+      setChoGuiLai(30);
+    } catch (e) {
+      setLoi(dichLoiFirebase(e));
+    } finally {
+      setDangLam(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3" data-testid="xacminh-panel">
+      <p className="flex items-start gap-2 text-sm text-slate-800 bg-sky-50 border border-sky-200 rounded-lg p-3">
+        <MailCheck className="w-4 h-4 mt-0.5 shrink-0 text-sky-700" aria-hidden="true" />
+        <span>
+          Cần xác minh email <strong>{nguoi.email}</strong>. Firebase đã gửi một thư có liên kết xác minh; hãy bấm vào liên kết đó, rồi quay lại đây.
+        </span>
+      </p>
+      <div className="flex flex-col sm:flex-row gap-2">
+        <button type="button" onClick={() => void kiem(false)} disabled={dangLam} data-testid="xacminh-da-xong" className="btn-primary px-4 py-2 text-sm cursor-pointer disabled:opacity-50">
+          Tôi đã xác minh, tiếp tục
+        </button>
+        <button type="button" onClick={() => void guiLai()} disabled={dangLam || choGuiLai > 0} data-testid="xacminh-gui-lai" className="btn-ghost px-4 py-2 text-sm cursor-pointer disabled:opacity-50">
+          {choGuiLai > 0 ? `Gửi lại thư (${choGuiLai}s)` : 'Gửi lại thư xác minh'}
+        </button>
+        <button type="button" onClick={() => void dv.dangXuat()} data-testid="xacminh-dang-xuat" className="btn-ghost px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2">
+          <LogOut className="w-4 h-4" aria-hidden="true" />
+          Đăng xuất
+        </button>
+      </div>
+      {thongBao ? (
+        <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3" role="status" data-testid="xacminh-thong-bao">{thongBao}</p>
+      ) : null}
+      {loi ? (
+        <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="xacminh-loi">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {loi}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+===== HẾT FILE: src/components/AuthPanel.tsx =====
+
+===== FILE: src/components/LoginGate.tsx =====
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AlertCircle, LogOut, ShieldCheck } from 'lucide-react';
+import { AuthPanel, XacMinhEmailPanel } from './AuthPanel.tsx';
+import { caiFetchCoToken } from '../utils/authFetch.ts';
+import {
+  dichLoiFirebase,
+  docCauHinhFirebase,
+  khoiTaoFirebase,
+  type DichVuFirebase,
+  type NguoiDung,
+} from '../utils/firebaseAdapter.ts';
+
+type TrangThai =
+  | { loai: 'kiem-tra' }
+  | { loai: 'mo' } // máy chủ không yêu cầu đăng nhập
+  | { loai: 'chua-cau-hinh' }
+  | { loai: 'cho-dang-nhap'; loi?: string }
+  | { loai: 'khong-duoc-phep'; lyDo: string }
+  | { loai: 'vao' };
+
+/**
+ * Cổng đăng nhập. Chỉ hiện khi máy chủ bật REQUIRE_LOGIN=1 (hỏi qua /api/auth-config).
+ * Khi máy chủ không yêu cầu (ví dụ chạy trong AI Studio) thì cho vào thẳng, app chạy như cũ.
+ */
+export function LoginGate({ children }: { children: ReactNode }) {
+  const cauHinh = docCauHinhFirebase(import.meta.env as unknown as Record<string, string | undefined>);
+  const dichVuThu = import.meta.env.DEV ? window.__RADE_FIREBASE_TEST__ : undefined;
+  const [tt, setTt] = useState<TrangThai>({ loai: 'kiem-tra' });
+  const [dv, setDv] = useState<DichVuFirebase | null>(null);
+  const [nguoi, setNguoi] = useState<NguoiDung | null>(null);
+  const goRef = useRef<(() => void) | null>(null);
+
+  // 1) Hỏi máy chủ có bắt đăng nhập không
+  useEffect(() => {
+    let huy = false;
+    (async () => {
+      let bat = false;
+      try {
+        const r = await fetch('/api/auth-config');
+        const j = r.ok ? await r.json() : null;
+        bat = Boolean(j && j.batBuoc === true);
+      } catch {
+        bat = false;
+      }
+      if (huy) return;
+      if (!bat) return setTt({ loai: 'mo' });
+      if (!cauHinh && !dichVuThu) return setTt({ loai: 'chua-cau-hinh' });
+      try {
+        const d = dichVuThu ?? (await khoiTaoFirebase(cauHinh!));
+        if (huy) return;
+        setDv(d);
+        // giữ "Đang kiểm tra…" cho tới khi Firebase báo trạng thái đăng nhập lần đầu (tránh nháy màn đăng nhập)
+        d.theoDoi((u) => {
+          setNguoi(u);
+          setTt((t) => (t.loai === 'kiem-tra' ? { loai: 'cho-dang-nhap' } : t));
+        });
+      } catch (e) {
+        if (!huy) setTt({ loai: 'cho-dang-nhap', loi: dichLoiFirebase(e) });
+      }
+    })();
+    return () => {
+      huy = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 2) Có người dùng: cài token cho fetch, hỏi máy chủ xem tài khoản có được phép không
+  useEffect(() => {
+    if (!dv) return;
+    if (!nguoi) {
+      goRef.current?.();
+      goRef.current = null;
+      setTt((t) => (t.loai === 'vao' || t.loai === 'khong-duoc-phep' ? { loai: 'cho-dang-nhap' } : t));
+      return;
+    }
+    if (nguoi.daXacMinh === false) {
+      // email/mật khẩu chưa xác minh: chưa gọi máy chủ, chờ người dùng bấm link trong thư
+      goRef.current?.();
+      goRef.current = null;
+      setTt((t) => (t.loai === 'vao' || t.loai === 'khong-duoc-phep' ? { loai: 'cho-dang-nhap' } : t));
+      return;
+    }
+    goRef.current?.();
+    goRef.current = caiFetchCoToken(() => dv.layToken());
+    let huy = false;
+    (async () => {
+      try {
+        const r = await fetch('/api/auth-check');
+        if (huy) return;
+        if (r.ok) return setTt({ loai: 'vao' });
+        const j = await r.json().catch(() => ({}));
+        setTt({ loai: 'khong-duoc-phep', lyDo: String(j.error ?? `Máy chủ từ chối (mã ${r.status}).`) });
+      } catch {
+        if (!huy) setTt({ loai: 'khong-duoc-phep', lyDo: 'Không kết nối được máy chủ. Thử tải lại trang.' });
+      }
+    })();
+    return () => {
+      huy = true;
+    };
+  }, [dv, nguoi]);
+
+  useEffect(() => () => goRef.current?.(), []);
+
+  if (tt.loai === 'mo' || tt.loai === 'vao') return <>{children}</>;
+
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-slate-50 p-4" data-testid="login-gate">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="flex items-center gap-3">
+          <ShieldCheck className="w-7 h-7 text-blue-600 shrink-0" aria-hidden="true" />
+          <div>
+            <h1 className="text-lg font-semibold text-slate-900">Ra đề Toán – Lí – Hóa</h1>
+            <p className="text-sm text-slate-600">Đăng nhập để sử dụng.</p>
+          </div>
+        </div>
+
+        {tt.loai === 'kiem-tra' ? <p className="text-sm text-slate-600" data-testid="gate-dang-kiem-tra">Đang kiểm tra…</p> : null}
+
+        {tt.loai === 'chua-cau-hinh' ? (
+          <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3" data-testid="gate-chua-cau-hinh">
+            Máy chủ yêu cầu đăng nhập nhưng trang chưa có cấu hình Firebase. Người quản trị cần thêm 4 biến{' '}
+            <code>VITE_FIREBASE_*</code> trên Vercel rồi Redeploy.
+          </p>
+        ) : null}
+
+        {tt.loai === 'cho-dang-nhap' && !nguoi && dv ? (
+          <div className="space-y-2">
+            <AuthPanel dv={dv} testIdGoogle="gate-dang-nhap" onNguoi={setNguoi} />
+            {tt.loi ? (
+              <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="gate-loi">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                {tt.loi}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {nguoi && dv && nguoi.daXacMinh === false ? <XacMinhEmailPanel dv={dv} nguoi={nguoi} onNguoi={setNguoi} /> : null}
+
+        {nguoi && nguoi.daXacMinh !== false && tt.loai === 'cho-dang-nhap' ? <p className="text-sm text-slate-600">Đang xác nhận tài khoản…</p> : null}
+
+        {tt.loai === 'khong-duoc-phep' ? (
+          <div className="space-y-2">
+            <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="gate-khong-duoc-phep">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+              {tt.lyDo}
+            </p>
+            <button
+              type="button"
+              onClick={() => void dv?.dangXuat()}
+              data-testid="gate-dang-xuat"
+              className="btn-ghost px-3 py-1.5 text-sm cursor-pointer inline-flex items-center gap-2"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              Đăng xuất để dùng tài khoản khác
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </main>
+  );
+}
+===== HẾT FILE: src/components/LoginGate.tsx =====
+
+===== FILE: src/components/CloudSaveView.tsx =====
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Cloud, CloudDownload, CloudUpload, LogOut, Trash2 } from 'lucide-react';
+import { AuthPanel, XacMinhEmailPanel } from './AuthPanel.tsx';
+import {
+  DANH_SACH_KHOA,
+  docThongTinSaoLuu,
+  khoiPhucTuMay,
+  saoLuuLenMay,
+  xoaSaoLuuTrenMay,
+} from '../utils/cloudStore.ts';
+import {
+  dichLoiFirebase,
+  docCauHinhFirebase,
+  khoiTaoFirebase,
+  type DichVuFirebase,
+  type NguoiDung,
+} from '../utils/firebaseAdapter.ts';
+
+declare global {
+  interface Window {
+    /** Chỉ dùng khi chạy thử (npm run dev): cho phép thay Firebase bằng bản giả. Bản build không có đường này. */
+    __RADE_FIREBASE_TEST__?: DichVuFirebase;
+  }
+}
+
+function dinhDangGio(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN');
+}
+
+export function CloudSaveView() {
+  const cauHinh = docCauHinhFirebase(import.meta.env as unknown as Record<string, string | undefined>);
+  const dichVuThu = import.meta.env.DEV ? window.__RADE_FIREBASE_TEST__ : undefined;
+  const daCauHinh = Boolean(cauHinh || dichVuThu);
+
+  const [dichVu, setDichVu] = useState<DichVuFirebase | null>(dichVuThu ?? null);
+  const [nguoiDung, setNguoiDung] = useState<NguoiDung | null>(null);
+  const [dangTai, setDangTai] = useState(daCauHinh); // đang khởi tạo / chờ biết trạng thái đăng nhập
+  const [dangLam, setDangLam] = useState(false);
+  const [thongBao, setThongBao] = useState<string | null>(null);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [banTrenMang, setBanTrenMang] = useState<{ capNhat: string; soKhoa: number } | null | undefined>(undefined);
+  const huyRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!daCauHinh) return;
+    let huy = false;
+    (async () => {
+      try {
+        const dv = dichVuThu ?? (await khoiTaoFirebase(cauHinh!));
+        if (huy) return;
+        setDichVu(dv);
+        huyRef.current = dv.theoDoi((u) => {
+          setNguoiDung(u);
+          setDangTai(false);
+        });
+      } catch (e) {
+        if (!huy) {
+          setLoi(dichLoiFirebase(e));
+          setDangTai(false);
+        }
+      }
+    })();
+    return () => {
+      huy = true;
+      huyRef.current?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const napThongTin = useCallback(async () => {
+    if (!dichVu || !nguoiDung) return;
+    try {
+      setBanTrenMang(await docThongTinSaoLuu(dichVu.kho, nguoiDung.uid));
+    } catch (e) {
+      setLoi(dichLoiFirebase(e));
+      setBanTrenMang(null);
+    }
+  }, [dichVu, nguoiDung]);
+
+  useEffect(() => {
+    setBanTrenMang(undefined);
+    void napThongTin();
+  }, [napThongTin]);
+
+  const chay = async (viec: () => Promise<void>) => {
+    setDangLam(true);
+    setLoi(null);
+    setThongBao(null);
+    try {
+      await viec();
+    } catch (e) {
+      setLoi(dichLoiFirebase(e));
+    } finally {
+      setDangLam(false);
+    }
+  };
+
+  const dangXuat = () =>
+    chay(async () => {
+      await dichVu!.dangXuat();
+      setBanTrenMang(undefined);
+    });
+  const luuLen = () =>
+    chay(async () => {
+      const kq = await saoLuuLenMay(dichVu!.kho, nguoiDung!.uid, localStorage);
+      setThongBao(
+        `Đã lưu ${kq.soKhoa} mục lên mạng lúc ${dinhDangGio(kq.thoiDiem)}.` +
+          (kq.boQua.length ? ` Bỏ qua ${kq.boQua.length} mục vì quá lớn.` : ''),
+      );
+      await napThongTin();
+    });
+  const taiVe = () =>
+    chay(async () => {
+      const ok = window.confirm(
+        'Khôi phục sẽ GHI ĐÈ đề đang soạn, cấu hình và kho mẫu trên máy này bằng bản trên mạng. Thầy chắc chắn chứ?',
+      );
+      if (!ok) return;
+      const kq = await khoiPhucTuMay(dichVu!.kho, nguoiDung!.uid, localStorage);
+      if (kq.khongCoBan) {
+        setThongBao('Trên mạng chưa có bản sao lưu nào. Hãy bấm "Lưu lên mạng" trước.');
+        return;
+      }
+      setThongBao(`Đã khôi phục ${kq.soKhoa} mục. Đang tải lại trang…`);
+      window.setTimeout(() => window.location.reload(), 900);
+    });
+  const xoaBan = () =>
+    chay(async () => {
+      if (!window.confirm('Xóa toàn bộ bản sao lưu của thầy trên mạng? (Dữ liệu trên máy này vẫn giữ nguyên.)')) return;
+      await xoaSaoLuuTrenMay(dichVu!.kho, nguoiDung!.uid);
+      setThongBao('Đã xóa bản sao lưu trên mạng.');
+      await napThongTin();
+    });
+
+  return (
+    <section className="space-y-4" data-testid="cloud-save-view">
+      <header className="flex items-start gap-3">
+        <Cloud className="w-6 h-6 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">Lưu trên mạng (Firebase)</h2>
+          <p className="text-sm text-slate-600">
+            Sao lưu đề đang soạn, cấu hình và kho mẫu của thầy lên tài khoản Google riêng, để mở lại trên điện thoại hoặc máy
+            khác. Dữ liệu chấm điểm và thông tin học sinh <strong>không bao giờ</strong> được tải lên.
+          </p>
+        </div>
+      </header>
+
+      {!daCauHinh ? (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900" data-testid="cloud-chua-cau-hinh">
+          <p className="font-medium">Chưa kết nối Firebase.</p>
+          <p className="mt-1">
+            Cần thêm 4 biến môi trường <code>VITE_FIREBASE_API_KEY</code>, <code>VITE_FIREBASE_AUTH_DOMAIN</code>,{' '}
+            <code>VITE_FIREBASE_PROJECT_ID</code>, <code>VITE_FIREBASE_APP_ID</code> (trong Vercel: Settings → Environment
+            Variables) rồi Redeploy. Xem tài liệu hướng dẫn từng bước.
+          </p>
+        </div>
+      ) : dangTai ? (
+        <p className="text-sm text-slate-600" data-testid="cloud-dang-tai">Đang kết nối…</p>
+      ) : !nguoiDung ? (
+        <div className="space-y-2">
+          {dichVu ? <AuthPanel dv={dichVu} testIdGoogle="cloud-dang-nhap" onNguoi={setNguoiDung} /> : null}
+          <p className="text-xs text-slate-500">Chỉ dùng để tạo ngăn lưu riêng của thầy cô. Không ai khác đọc được dữ liệu này.</p>
+        </div>
+      ) : nguoiDung.daXacMinh === false && dichVu ? (
+        <XacMinhEmailPanel dv={dichVu} nguoi={nguoiDung} onNguoi={setNguoiDung} />
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+            <span data-testid="cloud-email">
+              Đã đăng nhập: <strong>{nguoiDung.email ?? nguoiDung.ten ?? nguoiDung.uid}</strong>
+            </span>
+            <button type="button" onClick={dangXuat} disabled={dangLam} className="btn-ghost px-2.5 py-1 text-xs cursor-pointer inline-flex items-center gap-1" data-testid="cloud-dang-xuat">
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              Đăng xuất
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-3 text-sm" data-testid="cloud-ban-tren-mang">
+            {banTrenMang === undefined ? (
+              'Đang kiểm tra bản sao lưu…'
+            ) : banTrenMang === null ? (
+              'Chưa có bản sao lưu nào trên mạng.'
+            ) : (
+              <>Bản sao lưu gần nhất: <strong>{dinhDangGio(banTrenMang.capNhat)}</strong> ({banTrenMang.soKhoa} mục).</>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button type="button" onClick={luuLen} disabled={dangLam} data-testid="cloud-luu-len" className="btn-primary px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-50">
+              <CloudUpload className="w-4 h-4" aria-hidden="true" />
+              Lưu lên mạng
+            </button>
+            <button type="button" onClick={taiVe} disabled={dangLam} data-testid="cloud-khoi-phuc" className="btn-ghost px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-50">
+              <CloudDownload className="w-4 h-4" aria-hidden="true" />
+              Khôi phục từ mạng
+            </button>
+            <button type="button" onClick={xoaBan} disabled={dangLam} data-testid="cloud-xoa" className="btn-ghost px-4 py-2 text-sm cursor-pointer inline-flex items-center justify-center gap-2 text-red-700 disabled:opacity-50">
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              Xóa bản trên mạng
+            </button>
+          </div>
+
+          <details className="text-xs text-slate-600">
+            <summary className="cursor-pointer">Những mục được sao lưu</summary>
+            <ul className="list-disc pl-5 mt-1 space-y-0.5">
+              {DANH_SACH_KHOA.map((k) => (
+                <li key={k.khoa}>{k.nhan}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      )}
+
+      {thongBao ? (
+        <p className="flex items-start gap-2 text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3" role="status" data-testid="cloud-thong-bao">
+          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {thongBao}
+        </p>
+      ) : null}
+      {loi ? (
+        <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="cloud-loi">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {loi}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+===== HẾT FILE: src/components/CloudSaveView.tsx =====
+
+----------------------------------------------------------------------------------------------------
+KIỂM TRA KẾT THÚC
+----------------------------------------------------------------------------------------------------
+Chạy: npx tsc --noEmit (phải sạch), npm run build (thành công). Nếu có chạy test: npx tsx --test src/utils/authForm.test.ts src/utils/firebaseIdToken.test.ts src/utils/firebaseAdapter.test.ts (phải đạt hết).
+Kiểm tra trong AI Studio: app chạy y như cũ, KHÔNG hiện màn đăng nhập (vì chưa đặt REQUIRE_LOGIN). Mở Thư viện > Lưu trên mạng: nếu chưa có VITE_FIREBASE_* thì chỉ hiện hướng dẫn "Chưa kết nối Firebase". Sau đó dùng "Save to GitHub", rồi làm theo Phần 8 của tài liệu hướng dẫn (bật Email/Password trong Firebase, dán lại Rules + Publish, đặt ALLOWED_EMAILS trên Vercel, Redeploy). Báo lại "17 xong".

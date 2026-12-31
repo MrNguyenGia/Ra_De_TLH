@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Cloud, CloudDownload, CloudUpload, LogIn, LogOut, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Cloud, CloudDownload, CloudUpload, LogOut, Trash2 } from 'lucide-react';
+import { AuthPanel, XacMinhEmailPanel } from './AuthPanel.tsx';
 import {
   DANH_SACH_KHOA,
   docThongTinSaoLuu,
@@ -95,10 +96,6 @@ export function CloudSaveView() {
     }
   };
 
-  const dangNhap = () =>
-    chay(async () => {
-      await dichVu!.dangNhapGoogle();
-    });
   const dangXuat = () =>
     chay(async () => {
       await dichVu!.dangXuat();
@@ -161,18 +158,11 @@ export function CloudSaveView() {
         <p className="text-sm text-slate-600" data-testid="cloud-dang-tai">Đang kết nối…</p>
       ) : !nguoiDung ? (
         <div className="space-y-2">
-          <button
-            type="button"
-            onClick={dangNhap}
-            disabled={dangLam || !dichVu}
-            data-testid="cloud-dang-nhap"
-            className="btn-primary px-4 py-2 text-sm cursor-pointer inline-flex items-center gap-2 disabled:opacity-50"
-          >
-            <LogIn className="w-4 h-4" aria-hidden="true" />
-            Đăng nhập bằng Google
-          </button>
-          <p className="text-xs text-slate-500">Chỉ dùng để tạo ngăn lưu riêng của thầy. Không ai khác đọc được dữ liệu này.</p>
+          {dichVu ? <AuthPanel dv={dichVu} testIdGoogle="cloud-dang-nhap" onNguoi={setNguoiDung} /> : null}
+          <p className="text-xs text-slate-500">Chỉ dùng để tạo ngăn lưu riêng của thầy cô. Không ai khác đọc được dữ liệu này.</p>
         </div>
+      ) : nguoiDung.daXacMinh === false && dichVu ? (
+        <XacMinhEmailPanel dv={dichVu} nguoi={nguoiDung} onNguoi={setNguoiDung} />
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">

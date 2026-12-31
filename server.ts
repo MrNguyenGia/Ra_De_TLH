@@ -21,6 +21,7 @@ import {
   type SoLuongMucDo,
 } from './src/types/exam.ts';
 import { chuyenMauLuuTruThanhMauHinh } from './src/utils/customDiagramBank.ts';
+import { docCauHinhDangNhap, taoMiddlewareDangNhap } from './src/utils/firebaseIdToken.ts';
 import { canBangDapAnTracNghiem } from './src/utils/examShuffler.ts';
 import {
   chiaKeHoachThanhNhom,
@@ -1631,10 +1632,23 @@ function dongBoHinhVaCapNhatSauThayThe(
 // - Chạy trên Vercel: api/index.js nạp bản server-dist/app.mjs (esbuild đóng gói từ file này) rồi gọi buildApp() và trao app cho Vercel.
 export async function buildApp() {
   const app = express();
+  // Chế độ "chỉ người đăng nhập mới dùng AI": bật bằng REQUIRE_LOGIN=1 (xem src/utils/firebaseIdToken.ts).
+  // Đặt TRƯỚC express.json() để người chưa đăng nhập không bắt máy chủ đọc dữ liệu lớn.
+  const cauHinhDangNhap = docCauHinhDangNhap(process.env);
+  app.use('/api', taoMiddlewareDangNhap(cauHinhDangNhap) as unknown as express.RequestHandler);
   app.use(express.json({ limit: '30mb' }));
 
   const tikzjaxDist = path.resolve(__dirname, 'node_modules/@rod2ik/tikzjax/dist');
   app.use('/tikzjax', express.static(tikzjaxDist, { maxAge: '1d' }));
+
+  app.get('/api/auth-config', (_req, res) => {
+    res.json({ batBuoc: cauHinhDangNhap.batBuoc, gioiHanEmail: cauHinhDangNhap.emailChoPhep.length > 0 });
+  });
+
+  // Giao diện gọi sau khi đăng nhập để biết tài khoản có được phép dùng không (đi qua middleware ở trên).
+  app.get('/api/auth-check', (_req, res) => {
+    res.json({ ok: true });
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
