@@ -1,6 +1,7 @@
 // Tự gắn "vé đăng nhập" (Authorization: Bearer ...) vào mọi lệnh gọi /api của app, để các nơi gọi fetch('/api/...')
 // trong code không phải sửa từng chỗ. Chỉ gắn cho cùng tên miền và đường dẫn /api/ (không gắn cho nơi khác).
 import { DUONG_DAN_MO } from './firebaseIdToken.ts';
+import { ganFetch } from './apiFetchAnToan.ts';
 
 export type LayToken = () => Promise<string | null>;
 
@@ -24,7 +25,7 @@ export function caiFetchCoToken(
   const goc = moi.fetch;
   const bao: typeof fetch = async (input, init) => {
     const dd = duongDanApi(input, moi.location.href);
-    if (dd === null || DUONG_DAN_MO.has(dd)) return goc(input, init);
+    if (dd === null || DUONG_DAN_MO.has(dd)) return goc.call(moi, input, init);
     const headers = new Headers(init?.headers ?? (typeof input === 'object' && 'headers' in input ? (input as Request).headers : undefined));
     if (!headers.has('Authorization')) {
       let token: string | null = null;
@@ -35,10 +36,7 @@ export function caiFetchCoToken(
       }
       if (token) headers.set('Authorization', `Bearer ${token}`);
     }
-    return goc(input, { ...init, headers });
+    return goc.call(moi, input, { ...init, headers });
   };
-  moi.fetch = bao;
-  return () => {
-    if (moi.fetch === bao) moi.fetch = goc;
-  };
+  return ganFetch(moi, bao);
 }

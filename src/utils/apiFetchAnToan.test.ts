@@ -48,3 +48,40 @@ test('caiFetchAnToan: cài chồng không bọc hai lần; gỡ được', async
   go();
   assert.equal(o.fetch, goc);
 });
+
+test('caiFetchAnToan: chạy an toàn khi fetch chỉ có getter (own configurable, prototype, non-configurable)', async () => {
+  // 1. Own getter-only, configurable: true
+  const goc1 = (async () => new Response('FUNCTION_INVOCATION_TIMEOUT', { status: 504, headers: { 'content-type': 'text/plain' } })) as typeof fetch;
+  const o1 = { location: { href: 'https://radethi.vercel.app/' } } as { fetch: typeof fetch; location: { href: string } };
+  Object.defineProperty(o1, 'fetch', { get: () => goc1, configurable: true, enumerable: true });
+  const go1 = caiFetchAnToan(o1);
+  const r1 = await o1.fetch('/api/generate-questions', { method: 'POST' });
+  assert.equal(r1.status, 504);
+  assert.equal((await r1.json() as { code: string }).code, 'het_gio_may_chu');
+  go1();
+  assert.equal(o1.fetch, goc1);
+  assert.equal(typeof Object.getOwnPropertyDescriptor(o1, 'fetch')?.get, 'function');
+
+  // 2. Prototype getter-only
+  const goc2 = (async () => new Response('oops', { status: 500, headers: { 'content-type': 'text/plain' } })) as typeof fetch;
+  const proto = {};
+  Object.defineProperty(proto, 'fetch', { get: () => goc2, configurable: true });
+  const o2 = Object.create(proto) as { fetch: typeof fetch; location: { href: string } };
+  o2.location = { href: 'https://radethi.vercel.app/' };
+  const go2 = caiFetchAnToan(o2);
+  const r2 = await o2.fetch('/api/x');
+  assert.equal(r2.status, 500);
+  assert.equal((await r2.json() as { code: string }).code, 'may_chu_loi');
+  go2();
+  assert.equal(Object.prototype.hasOwnProperty.call(o2, 'fetch'), false);
+  assert.equal(o2.fetch, goc2);
+
+  // 3. Own getter-only, configurable: false -> không ném lỗi, giữ nguyên fetch gốc
+  const goc3 = (async () => new Response('ok', { status: 200 })) as typeof fetch;
+  const o3 = { location: { href: 'https://radethi.vercel.app/' } } as { fetch: typeof fetch; location: { href: string } };
+  Object.defineProperty(o3, 'fetch', { get: () => goc3, configurable: false, enumerable: true });
+  const go3 = caiFetchAnToan(o3);
+  assert.equal(o3.fetch, goc3);
+  assert.equal(await (await o3.fetch('/api/ok')).text(), 'ok');
+  go3();
+});
