@@ -99,3 +99,18 @@ test('GeminiQueue.getStatus trả số lượt dùng trong phút và đếm ngư
   assert.equal(q.getStatus().dungTrongPhutNay, 0);
   assert.equal(q.getStatus().choDuKienMs, 0);
 });
+
+import { chiaDoiLoTaoDe } from './geminiEstimate.ts';
+
+test('chiaDoiLoTaoDe: chia đôi giữ tổng và thứ tự; 1 câu thì null', () => {
+  const r = chiaDoiLoTaoDe({ soCauTheoDang: { nhieu_lua_chon: 4, dung_sai: 2, tra_loi_ngan: 1, tu_luan: 0 }, tongCau: 7 });
+  assert.ok(r);
+  const [a, b] = r!;
+  assert.equal(a.tongCau, 4);
+  assert.equal(b.tongCau, 3);
+  assert.deepEqual(a.soCauTheoDang, { nhieu_lua_chon: 4, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 });
+  assert.deepEqual(b.soCauTheoDang, { nhieu_lua_chon: 0, dung_sai: 2, tra_loi_ngan: 1, tu_luan: 0 });
+  assert.equal(chiaDoiLoTaoDe({ soCauTheoDang: { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 1, tu_luan: 0 }, tongCau: 1 }), null);
+  const hai = chiaDoiLoTaoDe({ soCauTheoDang: { nhieu_lua_chon: 1, dung_sai: 1, tra_loi_ngan: 0, tu_luan: 0 }, tongCau: 2 })!;
+  assert.equal(hai[0].tongCau + hai[1].tongCau, 2);
+});

@@ -1,0 +1,696 @@
+PROMPT BƯỚC 18: SỬA LỖI "Unexpected token 'A' ... is not valid JSON" KHI CHẠY TRÊN VERCEL (QUÁ GIỜ 300 GIÂY)
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build; làm SAU Bước 17)
+
+BỐI CẢNH: BƯỚC 18 — SỬA LỖI KHI TẠO CÂU HỎI TRÊN VERCEL.
+Triệu chứng: bấm "Tạo câu hỏi bằng Gemini" trên trang Vercel, lô đầu chạy được, lô sau báo "Không thể hoàn tất yêu cầu: Unexpected token 'A', "An error o"... is not valid JSON".
+Nguyên nhân: Vercel (gói Hobby) cắt một lượt chạy sau tối đa 300 giây và trả về MỘT TRANG CHỮ THƯỜNG ("An error occurred with your deployment ... FUNCTION_INVOCATION_TIMEOUT"), không phải JSON; giao diện đọc bằng res.json() nên báo lỗi khó hiểu. Một lô 7 câu có thể lâu hơn 300 giây khi Gemini chậm/quá tải (thử lại nhiều lần).
+Bước này sửa 3 việc, không đổi cách app chạy trong AI Studio:
+A. Máy chủ (src/utils/hanChotVercel.ts): trên Vercel đặt "hạn chót" 280 giây; quá hạn thì tự trả JSON 504 có lời nhắn tiếng Việt (mã het_gio_may_chu). Nơi khác (AI Studio, máy cá nhân) không bật.
+B. Trình duyệt (src/utils/apiFetchAnToan.ts, cài trong src/main.tsx): mọi phản hồi lỗi CHỮ THƯỜNG từ /api (hết giờ, quá lớn 413, lỗi 5xx, 404) được đổi thành JSON { error, code } có lời nhắn tiếng Việt dễ hiểu, nên không còn lỗi "is not valid JSON" ở bất cứ chức năng nào.
+C. Tạo đề (src/App.tsx + geminiEstimate.ts): khi một lô bị quá giờ (504), app TỰ CHIA ĐÔI lô rồi thử lại (7 câu thành 4 + 3, rồi 2 + 2 ...), không bắt làm lại từ đầu.
+
+QUY TẮC KHI TẠO FILE / SỬA FILE TỪ PROMPT NÀY
+- File mới / ghi đè: tạo đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu). Không sửa, không "tối ưu", không đổi tên hàm hay tên data-testid.
+- Sửa file có sẵn: chỉ làm đúng các chỗ sửa được nêu. Mỗi chỗ có "TÌM" (đoạn có sẵn để định vị) và "MÃ MỚI" (chép nguyên văn, giữa <<<MÃ MỚI và >>>HẾT MÃ MỚI) thay cho đoạn TÌM. Không đổi gì khác trong file đó.
+- Không thêm thư viện (không cần cài lại).
+- Không ghi nội dung câu hỏi, khóa API, mật khẩu, mã đăng nhập (token) hay email người dùng vào nhật ký.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 18
+----------------------------------------------------------------------------------------------------
+PHẦN 1 — TẠO FILE MỚI / GHI ĐÈ (chép nguyên văn):
+
+===== FILE: src/utils/hanChotVercel.ts =====
+// Vercel (gói Hobby) cắt hàm sau tối đa 300 giây và trả về MỘT TRANG CHỮ THƯỜNG ("An error occurred with your deployment ...
+// FUNCTION_INVOCATION_TIMEOUT"), không phải JSON. Giao diện đọc bằng res.json() nên báo "Unexpected token 'A' ... is not valid JSON".
+// Middleware này đặt "hạn chót" ngắn hơn giới hạn của Vercel: quá hạn thì tự trả JSON 504 có lời nhắn tiếng Việt,
+// để giao diện biết chia nhỏ lô và thử lại thay vì báo lỗi khó hiểu.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export const HAN_CHOT_VERCEL_MAC_DINH_MS = 280_000;
+export const MA_HET_GIO = 'het_gio_may_chu';
+export const LOI_HET_GIO =
+  'Máy chủ chạy quá lâu cho một lượt (giới hạn 300 giây của Vercel) nên đã dừng. Hãy bấm "Tạo tiếp phần còn lại" hoặc giảm số câu mỗi lần; app sẽ tự chia nhỏ lô khi thử lại.';
+
+/** Đọc hạn chót (mili giây) từ môi trường: RA_DE_HAN_CHOT_MS nếu có; trên Vercel mặc định 280000; nơi khác: không đặt (0). */
+export function docHanChotMs(env: Record<string, string | undefined>): number {
+  const raw = Number(env.RA_DE_HAN_CHOT_MS);
+  if (Number.isFinite(raw) && raw >= 0 && env.RA_DE_HAN_CHOT_MS !== undefined && env.RA_DE_HAN_CHOT_MS !== '') return Math.floor(raw);
+  return env.VERCEL ? HAN_CHOT_VERCEL_MAC_DINH_MS : 0;
+}
+
+type Req = IncomingMessage;
+type Res = ServerResponse & {
+  status?: (n: number) => Res;
+  json?: (b: unknown) => Res;
+  send?: (b: unknown) => Res;
+};
+
+/** hanMs <= 0: không làm gì. Luồng đã bắt đầu trả dữ liệu (ví dụ SSE) thì không bị cắt. */
+export function taoMiddlewareHanChot(hanMs: number) {
+  return (_req: Req, res: Res, next: () => void): void => {
+    if (!(hanMs > 0)) return next();
+    const timer = setTimeout(() => {
+      if (res.headersSent || res.writableEnded) return;
+      const body = JSON.stringify({ error: LOI_HET_GIO, code: MA_HET_GIO });
+      res.statusCode = 504;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Length', Buffer.byteLength(body));
+      res.end(body);
+      // Sau hạn chót, mã xử lý chậm có thể còn gọi res.status().json(): biến các lệnh đó thành vô hại (không ném lỗi, không làm sập hàm).
+      const vo = () => res;
+      res.status = vo;
+      res.json = vo;
+      res.send = vo;
+    }, hanMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    const xoa = () => clearTimeout(timer);
+    res.on('finish', xoa);
+    res.on('close', xoa);
+    next();
+  };
+}
+===== HẾT FILE: src/utils/hanChotVercel.ts =====
+
+===== FILE: src/utils/hanChotVercel.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { docHanChotMs, taoMiddlewareHanChot, MA_HET_GIO } from './hanChotVercel.ts';
+
+test('docHanChotMs: Vercel mặc định 280 giây, nơi khác tắt, biến RA_DE_HAN_CHOT_MS ưu tiên', () => {
+  assert.equal(docHanChotMs({}), 0);
+  assert.equal(docHanChotMs({ VERCEL: '1' }), 280_000);
+  assert.equal(docHanChotMs({ VERCEL: '1', RA_DE_HAN_CHOT_MS: '1500' }), 1500);
+  assert.equal(docHanChotMs({ RA_DE_HAN_CHOT_MS: '2000' }), 2000);
+  assert.equal(docHanChotMs({ VERCEL: '1', RA_DE_HAN_CHOT_MS: 'abc' }), 280_000);
+});
+
+function chayMayChu(hanMs: number, xuLy: (res: http.ServerResponse & { status?: unknown }) => void) {
+  const mw = taoMiddlewareHanChot(hanMs);
+  const server = http.createServer((req, res) => mw(req, res as never, () => xuLy(res as never)));
+  return new Promise<{ port: number; dong: () => Promise<void> }>((ok) => {
+    server.listen(0, '127.0.0.1', () => ok({ port: (server.address() as AddressInfo).port, dong: () => new Promise((r) => server.close(() => r())) }));
+  });
+}
+
+test('quá hạn chót -> trả JSON 504 có mã het_gio_may_chu; lệnh trả lời muộn không ném lỗi', async () => {
+  let loiMuon: unknown = null;
+  const s = await chayMayChu(200, (res) => {
+    setTimeout(() => {
+      try {
+        (res as unknown as { status: (n: number) => { json: (b: unknown) => void } }).status(200).json({ ok: 1 });
+      } catch (e) { loiMuon = e; }
+    }, 500);
+  });
+  const r = await fetch(`http://127.0.0.1:${s.port}/x`);
+  assert.equal(r.status, 504);
+  assert.match(r.headers.get('content-type') || '', /json/);
+  const j = await r.json() as { code: string; error: string };
+  assert.equal(j.code, MA_HET_GIO);
+  assert.match(j.error, /300 giây/);
+  await new Promise((r2) => setTimeout(r2, 700));
+  assert.equal(loiMuon, null);
+  await s.dong();
+});
+
+test('trả lời kịp hạn chót -> không bị cắt; hanMs=0 -> không làm gì', async () => {
+  const s = await chayMayChu(300, (res) => { res.statusCode = 200; res.setHeader('Content-Type', 'application/json'); res.end('{"ok":true}'); });
+  const r = await fetch(`http://127.0.0.1:${s.port}/x`);
+  assert.equal(r.status, 200);
+  await new Promise((r2) => setTimeout(r2, 400));
+  await s.dong();
+  const s2 = await chayMayChu(0, (res) => { setTimeout(() => { res.statusCode = 200; res.end('xong'); }, 300); });
+  const r2 = await fetch(`http://127.0.0.1:${s2.port}/x`);
+  assert.equal(r2.status, 200);
+  assert.equal(await r2.text(), 'xong');
+  await s2.dong();
+});
+===== HẾT FILE: src/utils/hanChotVercel.test.ts =====
+
+===== FILE: src/utils/apiFetchAnToan.ts =====
+// Bọc fetch cho các lệnh /api của app: nếu máy chủ/Vercel trả về trang lỗi CHỮ THƯỜNG (không phải JSON),
+// đổi thành phản hồi JSON { error, code } cùng mã trạng thái, để mọi chỗ gọi res.json() không bị lỗi
+// "Unexpected token 'A', "An error o"... is not valid JSON" mà hiện lời nhắn tiếng Việt dễ hiểu.
+
+export interface LoiApiDaDich {
+  error: string;
+  code: string;
+}
+
+/** Dịch nội dung trang lỗi (không phải JSON) thành lời nhắn tiếng Việt. */
+export function dichLoiKhongPhaiJson(status: number, noiDung: string): LoiApiDaDich {
+  const t = noiDung || '';
+  if (/FUNCTION_INVOCATION_TIMEOUT|EDGE_FUNCTION_INVOCATION_TIMEOUT/.test(t) || status === 504) {
+    return {
+      code: 'het_gio_may_chu',
+      error:
+        'Máy chủ chạy quá lâu cho một lượt (giới hạn 300 giây của Vercel) nên đã dừng. Hãy bấm "Tạo tiếp phần còn lại" hoặc giảm số câu mỗi lần.',
+    };
+  }
+  if (/FUNCTION_PAYLOAD_TOO_LARGE|Request Entity Too Large/i.test(t) || status === 413) {
+    return {
+      code: 'qua_lon',
+      error:
+        'Dữ liệu gửi lên quá lớn (Vercel chỉ nhận tối đa khoảng 4,5 MB mỗi lần). Hãy dùng tệp nhỏ hơn hoặc ít ảnh/trang hơn mỗi lần.',
+    };
+  }
+  if (/FUNCTION_INVOCATION_FAILED|server error has occurred/i.test(t) || status >= 500) {
+    return {
+      code: 'may_chu_loi',
+      error: `Máy chủ gặp lỗi tạm thời (mã ${status}). Hãy thử lại sau ít phút; nếu lặp lại, xem mục Logs trên Vercel.`,
+    };
+  }
+  if (status === 404) {
+    return { code: 'khong_thay', error: 'Không tìm thấy chức năng trên máy chủ (mã 404). Có thể bản web chưa được cập nhật đủ.' };
+  }
+  return { code: 'phan_hoi_la', error: `Máy chủ trả về phản hồi không đọc được (mã ${status}). Hãy thử lại.` };
+}
+
+function laApiCungNguon(input: RequestInfo | URL, goc: string): boolean {
+  try {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const u = new URL(raw, goc);
+    return u.origin === new URL(goc).origin && u.pathname.startsWith('/api/');
+  } catch {
+    return false;
+  }
+}
+
+/** Cài vào globalThis.fetch. Cài một lần (gọi lại không cài chồng). Trả hàm gỡ. */
+export function caiFetchAnToan(
+  moi: { fetch: typeof fetch; location: { href: string } } = globalThis as unknown as { fetch: typeof fetch; location: { href: string } },
+): () => void {
+  const daCai = (moi.fetch as unknown as { __anToan?: boolean }).__anToan;
+  if (daCai) return () => {};
+  const goc = moi.fetch;
+  const bao: typeof fetch = async (input, init) => {
+    const res = await goc(input, init);
+    if (res.ok || !laApiCungNguon(input, moi.location.href)) return res;
+    const kieu = (res.headers.get('content-type') || '').toLowerCase();
+    if (kieu.includes('json') || kieu.includes('event-stream')) return res;
+    let chu = '';
+    try {
+      chu = await res.clone().text();
+    } catch {
+      chu = '';
+    }
+    const loi = dichLoiKhongPhaiJson(res.status, chu);
+    return new Response(JSON.stringify(loi), {
+      status: res.status,
+      statusText: res.statusText,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  };
+  (bao as unknown as { __anToan?: boolean }).__anToan = true;
+  moi.fetch = bao;
+  return () => {
+    if (moi.fetch === bao) moi.fetch = goc;
+  };
+}
+===== HẾT FILE: src/utils/apiFetchAnToan.ts =====
+
+===== FILE: src/utils/apiFetchAnToan.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { caiFetchAnToan, dichLoiKhongPhaiJson } from './apiFetchAnToan.ts';
+
+function moi(tra: () => Response) {
+  const o = { fetch: (async () => tra()) as typeof fetch, location: { href: 'https://radethi.vercel.app/' } };
+  return o;
+}
+
+test('dichLoiKhongPhaiJson: nhận ra hết giờ, quá lớn, lỗi máy chủ', () => {
+  assert.equal(dichLoiKhongPhaiJson(504, 'An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT').code, 'het_gio_may_chu');
+  assert.equal(dichLoiKhongPhaiJson(413, 'Request Entity Too Large').code, 'qua_lon');
+  assert.equal(dichLoiKhongPhaiJson(500, 'A server error has occurred\n\nFUNCTION_INVOCATION_FAILED').code, 'may_chu_loi');
+  assert.equal(dichLoiKhongPhaiJson(404, 'The page could not be found').code, 'khong_thay');
+});
+
+test('caiFetchAnToan: trang lỗi chữ thường của /api -> JSON cùng mã trạng thái; JSON và thành công giữ nguyên', async () => {
+  const o = moi(() => new Response('An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT', { status: 504, headers: { 'content-type': 'text/plain' } }));
+  caiFetchAnToan(o);
+  const r = await o.fetch('/api/generate-questions', { method: 'POST' });
+  assert.equal(r.status, 504);
+  const j = await r.json() as { error: string; code: string };
+  assert.equal(j.code, 'het_gio_may_chu');
+  assert.ok(j.error.length > 20);
+
+  const o2 = moi(() => new Response('{"error":"x"}', { status: 400, headers: { 'content-type': 'application/json' } }));
+  caiFetchAnToan(o2);
+  const r2 = await o2.fetch('/api/x');
+  assert.equal((await r2.json() as { error: string }).error, 'x');
+
+  const o3 = moi(() => new Response('hello', { status: 200, headers: { 'content-type': 'text/plain' } }));
+  caiFetchAnToan(o3);
+  assert.equal(await (await o3.fetch('/api/y')).text(), 'hello');
+
+  const o4 = moi(() => new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } }));
+  caiFetchAnToan(o4);
+  assert.equal(await (await o4.fetch('https://khac.example.com/api/y')).text(), 'Not found');
+  assert.equal(await (await o4.fetch('/trang-khac')).text(), 'Not found');
+});
+
+test('caiFetchAnToan: cài chồng không bọc hai lần; gỡ được', async () => {
+  const o = moi(() => new Response('oops', { status: 500, headers: { 'content-type': 'text/plain' } }));
+  const goc = o.fetch;
+  const go = caiFetchAnToan(o);
+  const sauLan1 = o.fetch;
+  caiFetchAnToan(o);
+  assert.equal(o.fetch, sauLan1);
+  go();
+  assert.equal(o.fetch, goc);
+});
+===== HẾT FILE: src/utils/apiFetchAnToan.test.ts =====
+
+===== FILE: src/utils/geminiEstimate.ts =====
+import type { CauHinhTaoDe, DangCauHoi } from '../types/exam.ts';
+import type { GeminiQueueStatus } from './geminiQueue.ts';
+
+/** Số câu tối đa mỗi lô gửi lên server (khớp chiaKeHoachThanhNhom(plan, 7) trong server.ts). */
+export const SO_CAU_MOI_LO_MAC_DINH = 7;
+
+export const GENERATION_PROGRESS_STORAGE_KEY = 'rade_toan_li_hoa_gen_progress_v1';
+
+export interface LoTaoDe {
+  soCauTheoDang: Record<DangCauHoi, number>;
+  tongCau: number;
+}
+
+export interface UocLuongGemini {
+  soLuot: number;
+  choDuKienGiay: number;
+  coTheCho: boolean;
+  moTaNgan: string;
+}
+
+export interface TienDoTaoDe {
+  version: 1;
+  configSnapshot: CauHinhTaoDe;
+  tongLo: number;
+  loDaXong: number;
+  cacLoConLai: LoTaoDe[];
+  capNhatLuc: string;
+}
+
+const THU_TU_DANG: DangCauHoi[] = [
+  'nhieu_lua_chon',
+  'dung_sai',
+  'tra_loi_ngan',
+  'tu_luan',
+];
+
+/** Chia cấu hình số câu 4 dạng thành các lô ≤ maxPerBatch (mặc định 7, khớp server.ts). */
+export function chiaCauHinhThanhLo(
+  soCauTheoDang: Record<DangCauHoi, number>,
+  maxPerBatch = SO_CAU_MOI_LO_MAC_DINH,
+): LoTaoDe[] {
+  const safeMax = Math.max(1, Math.floor(maxPerBatch) || SO_CAU_MOI_LO_MAC_DINH);
+  const remaining: Record<DangCauHoi, number> = {
+    nhieu_lua_chon: Math.max(0, Math.floor(soCauTheoDang.nhieu_lua_chon || 0)),
+    dung_sai: Math.max(0, Math.floor(soCauTheoDang.dung_sai || 0)),
+    tra_loi_ngan: Math.max(0, Math.floor(soCauTheoDang.tra_loi_ngan || 0)),
+    tu_luan: Math.max(0, Math.floor(soCauTheoDang.tu_luan || 0)),
+  };
+
+  const batches: LoTaoDe[] = [];
+  while (true) {
+    const totalLeft = THU_TU_DANG.reduce((s, d) => s + remaining[d], 0);
+    if (totalLeft <= 0) break;
+
+    const batchCounts: Record<DangCauHoi, number> = {
+      nhieu_lua_chon: 0,
+      dung_sai: 0,
+      tra_loi_ngan: 0,
+      tu_luan: 0,
+    };
+    let space = safeMax;
+    for (const dang of THU_TU_DANG) {
+      if (space <= 0) break;
+      const take = Math.min(remaining[dang], space);
+      batchCounts[dang] = take;
+      remaining[dang] -= take;
+      space -= take;
+    }
+    const tongCau = safeMax - space;
+    if (tongCau > 0) {
+      batches.push({ soCauTheoDang: batchCounts, tongCau });
+    } else {
+      break;
+    }
+  }
+  return batches;
+}
+
+/** Tính số lượt Gemini cần dùng và thời gian chờ ước tính theo trạng thái hàng đợi hiện tại. */
+export function uocLuongLuotVaCho(
+  tongCau: number,
+  queueStatus?: Partial<GeminiQueueStatus> | null,
+  maxPerBatch = SO_CAU_MOI_LO_MAC_DINH,
+): UocLuongGemini {
+  const safeTotal = Math.max(0, Math.floor(tongCau || 0));
+  const safeBatch = Math.max(1, Math.floor(maxPerBatch) || SO_CAU_MOI_LO_MAC_DINH);
+  const soLuot = safeTotal === 0 ? 0 : Math.ceil(safeTotal / safeBatch);
+
+  if (soLuot === 0) {
+    return {
+      soLuot: 0,
+      choDuKienGiay: 0,
+      coTheCho: false,
+      moTaNgan: '0 lượt Gemini',
+    };
+  }
+
+  const maxPerMin = Math.max(1, Math.floor(queueStatus?.maxPerMinute ?? 4));
+  const used = Math.max(0, Math.floor(queueStatus?.dungTrongPhutNay ?? 0));
+  const initialWaitMs = Math.max(0, queueStatus?.choDuKienMs ?? 0);
+  const availableNow = Math.max(0, maxPerMin - used);
+
+  let waitMs = 0;
+  if (soLuot > availableNow) {
+    const extraCalls = soLuot - availableNow;
+    if (availableNow === 0 && initialWaitMs > 0) {
+      const fullWindowsAfterFirst = Math.floor((extraCalls - 1) / maxPerMin);
+      waitMs = initialWaitMs + fullWindowsAfterFirst * 60_000;
+    } else {
+      const windowsNeeded = Math.ceil(extraCalls / maxPerMin);
+      waitMs = initialWaitMs > 0
+        ? initialWaitMs + (windowsNeeded - 1) * 60_000
+        : windowsNeeded * 60_000;
+    }
+  } else if (queueStatus && (queueStatus.dangChay ?? 0) > 0) {
+    waitMs = 5_000;
+  }
+
+  const choDuKienGiay = Math.ceil(waitMs / 1000);
+  const moTaNgan =
+    choDuKienGiay > 0
+      ? `~${soLuot} lượt Gemini, dự kiến chờ ${choDuKienGiay} giây`
+      : `~${soLuot} lượt Gemini`;
+
+  return {
+    soLuot,
+    choDuKienGiay,
+    coTheCho: choDuKienGiay > 0,
+    moTaNgan,
+  };
+}
+
+export function luuTienDoTaoDe(progress: TienDoTaoDe): void {
+  try {
+    if (progress.cacLoConLai.length === 0) {
+      localStorage.removeItem(GENERATION_PROGRESS_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(GENERATION_PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+  } catch {
+    // ignore quota/private-mode storage errors
+  }
+}
+
+export function docTienDoTaoDe(): TienDoTaoDe | null {
+  try {
+    const raw = localStorage.getItem(GENERATION_PROGRESS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<TienDoTaoDe>;
+    if (
+      !parsed ||
+      parsed.version !== 1 ||
+      !parsed.configSnapshot ||
+      !Array.isArray(parsed.cacLoConLai) ||
+      parsed.cacLoConLai.length === 0
+    ) {
+      return null;
+    }
+    return parsed as TienDoTaoDe;
+  } catch {
+    return null;
+  }
+}
+
+export function xoaTienDoTaoDe(): void {
+  try {
+    localStorage.removeItem(GENERATION_PROGRESS_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Chia đôi một lô tạo đề (dùng khi máy chủ báo quá giờ). Lô chỉ còn 1 câu thì trả null (không chia nhỏ hơn được).
+ * Giữ nguyên thứ tự dạng câu; tổng số câu của hai nửa luôn bằng lô gốc.
+ */
+export function chiaDoiLoTaoDe(lo: LoTaoDe): [LoTaoDe, LoTaoDe] | null {
+  const tong = THU_TU_DANG.reduce((s, d) => s + Math.max(0, Math.floor(lo.soCauTheoDang[d] || 0)), 0);
+  if (tong <= 1) return null;
+  const nuaDau = Math.ceil(tong / 2);
+  const a: Record<DangCauHoi, number> = { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 };
+  const b: Record<DangCauHoi, number> = { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 };
+  let con = nuaDau;
+  for (const d of THU_TU_DANG) {
+    const n = Math.max(0, Math.floor(lo.soCauTheoDang[d] || 0));
+    const lay = Math.min(n, con);
+    a[d] = lay;
+    b[d] = n - lay;
+    con -= lay;
+  }
+  return [
+    { soCauTheoDang: a, tongCau: nuaDau },
+    { soCauTheoDang: b, tongCau: tong - nuaDau },
+  ];
+}
+===== HẾT FILE: src/utils/geminiEstimate.ts =====
+
+===== FILE: src/utils/geminiEstimate.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GeminiQueue } from './geminiQueue.ts';
+import { chiaCauHinhThanhLo, uocLuongLuotVaCho } from './geminiEstimate.ts';
+
+test('chiaCauHinhThanhLo chia đúng theo giới hạn 7 câu mỗi lô', () => {
+  const batches = chiaCauHinhThanhLo({
+    nhieu_lua_chon: 10,
+    dung_sai: 2,
+    tra_loi_ngan: 3,
+    tu_luan: 1,
+  });
+  assert.equal(batches.length, 3);
+  assert.equal(batches[0].tongCau, 7);
+  assert.equal(batches[1].tongCau, 7);
+  assert.equal(batches[2].tongCau, 2);
+  const sum = batches.reduce((s, b) => s + b.tongCau, 0);
+  assert.equal(sum, 16);
+});
+
+test('chiaCauHinhThanhLo trả mảng rỗng khi tổng câu bằng 0', () => {
+  const batches = chiaCauHinhThanhLo({
+    nhieu_lua_chon: 0,
+    dung_sai: 0,
+    tra_loi_ngan: 0,
+    tu_luan: 0,
+  });
+  assert.deepEqual(batches, []);
+});
+
+test('uocLuongLuotVaCho tính số lượt và thời gian chờ chính xác khi hết hạn mức phút', () => {
+  const ok = uocLuongLuotVaCho(5, {
+    maxPerMinute: 4,
+    dungTrongPhutNay: 1,
+    choDuKienMs: 0,
+    dangChay: 0,
+    dangCho: 0,
+    dayExhausted: false,
+  });
+  assert.equal(ok.soLuot, 1);
+  assert.equal(ok.choDuKienGiay, 0);
+  assert.equal(ok.moTaNgan, '~1 lượt Gemini');
+
+  const wait = uocLuongLuotVaCho(15, {
+    maxPerMinute: 4,
+    dungTrongPhutNay: 4,
+    choDuKienMs: 25_000,
+    dangChay: 1,
+    dangCho: 0,
+    dayExhausted: false,
+  });
+  assert.equal(wait.soLuot, 3);
+  assert.equal(wait.choDuKienGiay, 25);
+  assert.equal(wait.coTheCho, true);
+  assert.match(wait.moTaNgan, /~3 lượt Gemini, dự kiến chờ 25 giây/);
+});
+
+test('uocLuongLuotVaCho tính thêm cửa sổ phút nếu số lượt vượt maxPerMinute', () => {
+  const multi = uocLuongLuotVaCho(35, {
+    maxPerMinute: 4,
+    dungTrongPhutNay: 4,
+    choDuKienMs: 10_000,
+  });
+  // 35 câu -> 5 lô; 1 lô chạy sau 10s, 4 lô tiếp theo cần thêm 1 cửa sổ 60s
+  assert.equal(multi.soLuot, 5);
+  assert.equal(multi.choDuKienGiay, 70);
+});
+
+test('GeminiQueue.getStatus trả số lượt dùng trong phút và đếm ngược chính xác', async () => {
+  let now = 100_000;
+  const q = new GeminiQueue({
+    maxPerMinute: 2,
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  });
+
+  assert.deepEqual(q.getStatus(), {
+    maxPerMinute: 2,
+    dungTrongPhutNay: 0,
+    choDuKienMs: 0,
+    dangChay: 0,
+    dangCho: 0,
+    dayExhausted: false,
+  });
+
+  await q.run(async () => 'a');
+  now += 5_000;
+  await q.run(async () => 'b');
+
+  const full = q.getStatus();
+  assert.equal(full.dungTrongPhutNay, 2);
+  assert.equal(full.dangChay, 0);
+  assert.equal(full.dangCho, 0);
+  assert.ok(full.choDuKienMs > 50_000 && full.choDuKienMs <= 56_000);
+
+  now += 61_000;
+  assert.equal(q.getStatus().dungTrongPhutNay, 0);
+  assert.equal(q.getStatus().choDuKienMs, 0);
+});
+
+import { chiaDoiLoTaoDe } from './geminiEstimate.ts';
+
+test('chiaDoiLoTaoDe: chia đôi giữ tổng và thứ tự; 1 câu thì null', () => {
+  const r = chiaDoiLoTaoDe({ soCauTheoDang: { nhieu_lua_chon: 4, dung_sai: 2, tra_loi_ngan: 1, tu_luan: 0 }, tongCau: 7 });
+  assert.ok(r);
+  const [a, b] = r!;
+  assert.equal(a.tongCau, 4);
+  assert.equal(b.tongCau, 3);
+  assert.deepEqual(a.soCauTheoDang, { nhieu_lua_chon: 4, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 });
+  assert.deepEqual(b.soCauTheoDang, { nhieu_lua_chon: 0, dung_sai: 2, tra_loi_ngan: 1, tu_luan: 0 });
+  assert.equal(chiaDoiLoTaoDe({ soCauTheoDang: { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 1, tu_luan: 0 }, tongCau: 1 }), null);
+  const hai = chiaDoiLoTaoDe({ soCauTheoDang: { nhieu_lua_chon: 1, dung_sai: 1, tra_loi_ngan: 0, tu_luan: 0 }, tongCau: 2 })!;
+  assert.equal(hai[0].tongCau + hai[1].tongCau, 2);
+});
+===== HẾT FILE: src/utils/geminiEstimate.test.ts =====
+
+===== FILE: src/main.tsx =====
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import 'katex/dist/katex.min.css';
+import App from './App.tsx';
+import { LoginGate } from './components/LoginGate.tsx';
+import './index.css';
+import { caiFetchAnToan } from './utils/apiFetchAnToan.ts';
+
+// Trang lỗi chữ thường của Vercel/máy chủ -> JSON có lời nhắn tiếng Việt (phải cài TRƯỚC khi app chạy).
+caiFetchAnToan();
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <LoginGate>
+      <App />
+    </LoginGate>
+  </StrictMode>,
+);
+===== HẾT FILE: src/main.tsx =====
+
+PHẦN 2 — SỬA server.ts (2 chỗ):
+
+CHỖ SỬA — thêm 1 dòng import ngay SAU dòng import firebaseIdToken (đầu file)
+TÌM (đoạn có sẵn):
+import { docCauHinhDangNhap, taoMiddlewareDangNhap } from './src/utils/firebaseIdToken.ts';
+<<<MÃ MỚI
+import { docCauHinhDangNhap, taoMiddlewareDangNhap } from './src/utils/firebaseIdToken.ts';
+import { docHanChotMs, taoMiddlewareHanChot } from './src/utils/hanChotVercel.ts';
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — trong hàm buildApp(), ngay sau `const app = express();` (thêm 2 dòng, giữ nguyên dòng chú thích phía sau)
+TÌM (đoạn có sẵn):
+  const app = express();
+  // Chế độ "chỉ người đăng nhập mới dùng AI"
+<<<MÃ MỚI
+  const app = express();
+  // Hạn chót phía máy chủ (chỉ trên Vercel): quá ~280 giây thì tự trả JSON 504 thay vì trang lỗi chữ thường của Vercel.
+  app.use('/api', taoMiddlewareHanChot(docHanChotMs(process.env)) as unknown as express.RequestHandler);
+  // Chế độ "chỉ người đăng nhập mới dùng AI"
+>>>HẾT MÃ MỚI
+
+PHẦN 3 — SỬA src/App.tsx (5 chỗ nhỏ, trong hàm runBatchedGenerate):
+
+CHỖ SỬA — thêm `chiaDoiLoTaoDe` vào import từ './utils/geminiEstimate.ts' (gần đầu file)
+TÌM (đoạn có sẵn):
+import {
+  chiaCauHinhThanhLo,
+  docTienDoTaoDe,
+<<<MÃ MỚI
+import {
+  chiaCauHinhThanhLo,
+  chiaDoiLoTaoDe,
+  docTienDoTaoDe,
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — đầu vòng lặp tạo lô
+TÌM (đoạn có sẵn):
+    let completed = loDaXongBanDau;
+    const remaining = [...batches];
+<<<MÃ MỚI
+    let completed = loDaXongBanDau;
+    // Tổng số lô có thể tăng lên nếu máy chủ quá giờ và app tự chia đôi một lô.
+    let tongLoHienTai = tongLo;
+    const remaining = [...batches];
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — dòng báo "Đang tạo lô ..." (đổi tongLo thành tongLoHienTai, 2 chỗ trong 2 dòng này)
+TÌM (đoạn có sẵn):
+        if (tongLo > 1) {
+          setGenBatchNotice(`Đang tạo lô ${completed + 1}/${tongLo} (
+<<<MÃ MỚI
+        if (tongLoHienTai > 1) {
+          setGenBatchNotice(`Đang tạo lô ${completed + 1}/${tongLoHienTai} (
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — xử lý phản hồi lỗi của /api/generate-questions
+TÌM (đoạn có sẵn):
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(
+<<<MÃ MỚI
+        const data = await res.json();
+        if (!res.ok) {
+          // Máy chủ quá giờ (Vercel cắt sau 300 giây): tự chia đôi lô rồi thử lại, không bắt người dùng làm lại từ đầu.
+          const hetGio = res.status === 504 || data?.code === 'het_gio_may_chu';
+          const haiNua = hetGio ? chiaDoiLoTaoDe(batch) : null;
+          if (haiNua) {
+            remaining.splice(0, 1, haiNua[0], haiNua[1]);
+            tongLoHienTai += 1;
+            setGenBatchNotice(
+              `Máy chủ chạy quá giờ, đang chia nhỏ lô (${batch.tongCau} câu thành ${haiNua[0].tongCau} + ${haiNua[1].tongCau}) rồi thử lại…`,
+            );
+            continue;
+          }
+          throw new Error(
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — khi lưu tiến độ (đối tượng snap)
+TÌM (đoạn có sẵn):
+            tongLo,
+            loDaXong: completed,
+<<<MÃ MỚI
+            tongLo: tongLoHienTai,
+            loDaXong: completed,
+>>>HẾT MÃ MỚI
+
+----------------------------------------------------------------------------------------------------
+KIỂM TRA KẾT THÚC
+----------------------------------------------------------------------------------------------------
+Chạy: npx tsc --noEmit (phải sạch), npm run build (thành công). Nếu có chạy test: npx tsx --test src/utils/hanChotVercel.test.ts src/utils/apiFetchAnToan.test.ts src/utils/geminiEstimate.test.ts (phải đạt hết).
+Kiểm tra trong AI Studio: app chạy y như cũ. Sau đó dùng "Save to GitHub" để Vercel tự build lại, rồi thử "Tạo câu hỏi bằng Gemini" trên trang Vercel. Báo lại "18 xong".

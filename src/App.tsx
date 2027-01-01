@@ -100,6 +100,7 @@ import {
 } from './utils/geminiQueue.ts';
 import {
   chiaCauHinhThanhLo,
+  chiaDoiLoTaoDe,
   docTienDoTaoDe,
   luuTienDoTaoDe,
   uocLuongLuotVaCho,
@@ -554,13 +555,15 @@ export default function App() {
 
     let collected: CauHoi[] = existingCount > 0 ? [...questions] : [];
     let completed = loDaXongBanDau;
+    // Tổng số lô có thể tăng lên nếu máy chủ quá giờ và app tự chia đôi một lô.
+    let tongLoHienTai = tongLo;
     const remaining = [...batches];
 
     try {
       while (remaining.length > 0) {
         const batch = remaining[0];
-        if (tongLo > 1) {
-          setGenBatchNotice(`Đang tạo lô ${completed + 1}/${tongLo} (${batch.tongCau} câu)…`);
+        if (tongLoHienTai > 1) {
+          setGenBatchNotice(`Đang tạo lô ${completed + 1}/${tongLoHienTai} (${batch.tongCau} câu)…`);
         }
 
         const res = await fetch('/api/generate-questions', {
@@ -576,6 +579,17 @@ export default function App() {
         });
         const data = await res.json();
         if (!res.ok) {
+          // Máy chủ quá giờ (Vercel cắt sau 300 giây): tự chia đôi lô rồi thử lại, không bắt người dùng làm lại từ đầu.
+          const hetGio = res.status === 504 || data?.code === 'het_gio_may_chu';
+          const haiNua = hetGio ? chiaDoiLoTaoDe(batch) : null;
+          if (haiNua) {
+            remaining.splice(0, 1, haiNua[0], haiNua[1]);
+            tongLoHienTai += 1;
+            setGenBatchNotice(
+              `Máy chủ chạy quá giờ, đang chia nhỏ lô (${batch.tongCau} câu thành ${haiNua[0].tongCau} + ${haiNua[1].tongCau}) rồi thử lại…`,
+            );
+            continue;
+          }
           throw new Error(
             data?.error || 'Không thể tạo câu hỏi từ Gemini API. Vui lòng thử lại.',
           );
@@ -597,7 +611,7 @@ export default function App() {
           const snap: TienDoTaoDe = {
             version: 1,
             configSnapshot: baseConfig,
-            tongLo,
+            tongLo: tongLoHienTai,
             loDaXong: completed,
             cacLoConLai: [...remaining],
             capNhatLuc: new Date().toISOString(),

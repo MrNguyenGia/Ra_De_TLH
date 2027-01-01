@@ -22,6 +22,7 @@ import {
 } from './src/types/exam.ts';
 import { chuyenMauLuuTruThanhMauHinh } from './src/utils/customDiagramBank.ts';
 import { docCauHinhDangNhap, taoMiddlewareDangNhap } from './src/utils/firebaseIdToken.ts';
+import { docHanChotMs, taoMiddlewareHanChot } from './src/utils/hanChotVercel.ts';
 import { canBangDapAnTracNghiem } from './src/utils/examShuffler.ts';
 import {
   chiaKeHoachThanhNhom,
@@ -1632,6 +1633,8 @@ function dongBoHinhVaCapNhatSauThayThe(
 // - Chạy trên Vercel: api/index.js nạp bản server-dist/app.mjs (esbuild đóng gói từ file này) rồi gọi buildApp() và trao app cho Vercel.
 export async function buildApp() {
   const app = express();
+  // Hạn chót phía máy chủ (chỉ trên Vercel): quá ~280 giây thì tự trả JSON 504 thay vì trang lỗi chữ thường của Vercel.
+  app.use('/api', taoMiddlewareHanChot(docHanChotMs(process.env)) as unknown as express.RequestHandler);
   // Chế độ "chỉ người đăng nhập mới dùng AI": bật bằng REQUIRE_LOGIN=1 (xem src/utils/firebaseIdToken.ts).
   // Đặt TRƯỚC express.json() để người chưa đăng nhập không bắt máy chủ đọc dữ liệu lớn.
   const cauHinhDangNhap = docCauHinhDangNhap(process.env);

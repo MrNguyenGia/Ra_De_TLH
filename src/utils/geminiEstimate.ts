@@ -169,3 +169,27 @@ export function xoaTienDoTaoDe(): void {
     // ignore storage errors
   }
 }
+
+/**
+ * Chia đôi một lô tạo đề (dùng khi máy chủ báo quá giờ). Lô chỉ còn 1 câu thì trả null (không chia nhỏ hơn được).
+ * Giữ nguyên thứ tự dạng câu; tổng số câu của hai nửa luôn bằng lô gốc.
+ */
+export function chiaDoiLoTaoDe(lo: LoTaoDe): [LoTaoDe, LoTaoDe] | null {
+  const tong = THU_TU_DANG.reduce((s, d) => s + Math.max(0, Math.floor(lo.soCauTheoDang[d] || 0)), 0);
+  if (tong <= 1) return null;
+  const nuaDau = Math.ceil(tong / 2);
+  const a: Record<DangCauHoi, number> = { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 };
+  const b: Record<DangCauHoi, number> = { nhieu_lua_chon: 0, dung_sai: 0, tra_loi_ngan: 0, tu_luan: 0 };
+  let con = nuaDau;
+  for (const d of THU_TU_DANG) {
+    const n = Math.max(0, Math.floor(lo.soCauTheoDang[d] || 0));
+    const lay = Math.min(n, con);
+    a[d] = lay;
+    b[d] = n - lay;
+    con -= lay;
+  }
+  return [
+    { soCauTheoDang: a, tongCau: nuaDau },
+    { soCauTheoDang: b, tongCau: tong - nuaDau },
+  ];
+}
