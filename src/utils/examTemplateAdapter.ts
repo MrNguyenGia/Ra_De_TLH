@@ -47,7 +47,10 @@ export interface ExamExportStylePrefs {
   numbering: 'restart' | 'continue';
   showPoints: 'essay' | 'all';
   answerKey: boolean;
-  figPos: 'side' | 'below';
+  /** 'auto' (mặc định): TeX tự đo và chọn cách xếp hình gọn nhất; 'side'/'below': xếp cố định như bản cũ. */
+  figPos: 'auto' | 'side' | 'below';
+  /** Cờ nội bộ: cài đặt đã qua bản có chế độ Tự động (để chuyển 'side' mặc định cũ sang 'auto' đúng một lần). */
+  figPosV2?: boolean;
   globalCols: GlobalMcqCols;
   qBase: string;
   qGap: string;
@@ -79,7 +82,8 @@ export const DEFAULT_EXAM_STYLE_PREFS: ExamExportStylePrefs = {
   numbering: 'restart',
   showPoints: 'essay',
   answerKey: true,
-  figPos: 'side',
+  figPos: 'auto',
+  figPosV2: true,
   globalCols: 'auto',
   qBase: '0.42cm',
   qGap: '0cm',
@@ -132,7 +136,13 @@ export function normalizeExamStylePrefs(
     numbering: raw.numbering === 'continue' ? 'continue' : 'restart',
     showPoints: raw.showPoints === 'all' ? 'all' : 'essay',
     answerKey: raw.answerKey !== false,
-    figPos: raw.figPos === 'below' ? 'below' : 'side',
+    figPos:
+      raw.figPos === 'below'
+        ? 'below'
+        : raw.figPos === 'side' && raw.figPosV2 === true
+          ? 'side'
+          : 'auto',
+    figPosV2: true,
     globalCols: isValidGlobalCols(raw.globalCols) ? raw.globalCols : 'auto',
     qBase: typeof raw.qBase === 'string' && raw.qBase.trim() ? raw.qBase.trim() : DEFAULT_EXAM_STYLE_PREFS.qBase,
     qGap: typeof raw.qGap === 'string' && raw.qGap.trim() ? raw.qGap.trim() : DEFAULT_EXAM_STYLE_PREFS.qGap,

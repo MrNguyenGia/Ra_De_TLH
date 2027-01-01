@@ -187,7 +187,8 @@ test('convertQuestionsToExamData handles FigureLibrary templates and raw custom 
   assert.ok(tex.includes('SỞ GD\\&ĐT HÀ NỘI'));
   assert.ok(tex.includes('\\newcommand{\\MaDe}{205}'));
   assert.ok(tex.includes('\\begin{tikzpicture}\\draw (0,0) -- (2,1);\\end{tikzpicture}'));
-  assert.ok(tex.includes('\\SideBySide{'));
+  assert.ok(tex.includes('\\QLayout{auto}{'));
+  assert.ok(!tex.split('\\begin{document}')[1].includes('\\SideBySide{'));
   assert.equal(checkBalancedBraces(tex), 0);
 });
 
@@ -233,6 +234,15 @@ test('shuffled exam codes emit distinct maDe and updated MCQ answer numbers', ()
     assert.ok(tex.includes(`}{${correctIndex + 1}}`));
     assert.equal(checkBalancedBraces(tex), 0);
   }
+});
+
+test('figPos: mặc định Tự động; cài đặt cũ "side" chuyển sang auto một lần; lựa chọn "side" sau nâng cấp được giữ', () => {
+  assert.equal(normalizeExamStylePrefs(null).figPos, 'auto');
+  assert.equal(normalizeExamStylePrefs({ figPos: 'side' }).figPos, 'auto');
+  assert.equal(normalizeExamStylePrefs({ figPos: 'side', figPosV2: true }).figPos, 'side');
+  assert.equal(normalizeExamStylePrefs({ figPos: 'below' }).figPos, 'below');
+  assert.equal(normalizeExamStylePrefs({ figPos: 'auto' }).figPos, 'auto');
+  assert.equal(normalizeExamStylePrefs({ figPos: 'side' }).figPosV2, true);
 });
 
 test('normalizeExamStylePrefs guards invalid localStorage data', () => {

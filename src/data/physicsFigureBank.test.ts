@@ -230,7 +230,7 @@ test('Hậu kiểm tra đề phát hiện câu nhắc hình thiếu figure và b
   assert.match(tex, /\\usepackage\{tikz\}/);
   assert.match(tex, /\\usetikzlibrary\{arrows\.meta,calc,patterns/);
   assert.equal(tex.includes('pgfplots'), false);
-  assert.match(tex, /\\SideBySide\{/);
-  assert.match(tex, /\\FigBelow\{/);
+  // Mặc định là chế độ Tự động: mọi câu có hình đi qua \QLayout (TeX tự chọn cạnh chữ / dưới đề).
+  assert.match(tex.split('\\begin{document}')[1], /\\QLayout\{auto\}\{/);
   assert.match(tex, /\\begin\{tikzpicture\}/);
 });

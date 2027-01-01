@@ -13,7 +13,18 @@ for (const th of themes) for (const m of modes) t(`dựng ${th}/${m}: ngoặc c�
   assert.strictEqual(/\\AnswerKeyBegin/.test(d.split('\\begin{document}')[1]), m === 'solution');
 });
 t('đáp án trắc nghiệm đổi đúng sang số thứ tự (B -> 2)', () => assert(T.buildDocument(exam, {}).includes('}{2}\n\\Sol{B}')));
-t('hình từ kho mẫu được chèn (SideBySide + TikZ)', () => { const d = T.buildDocument(exam, {}); assert(/\\SideBySide\{/.test(d) && d.includes('tikzpicture')); });
+t('mặc định (Tự động): hình đi qua \\QLayout, không dùng SideBySide cố định', () => { const d = T.buildDocument(exam, {}); const b = d.split('\\begin{document}')[1]; assert(/\\QLayout\{auto\}\{/.test(b) && d.includes('tikzpicture') && !/\\SideBySide\{/.test(b)); });
+t('figPos=side / below giữ kiểu cũ (SideBySide / FigBelow)', () => {
+  const ds = T.buildDocument(exam, { figPos: 'side' }), db = T.buildDocument(exam, { figPos: 'below' });
+  const bs = ds.split('\\begin{document}')[1], bb = db.split('\\begin{document}')[1];
+  assert(/\\SideBySide\{/.test(bs) && !/\\QLayout\{/.test(bs));
+  assert(/\\FigBelow\{/.test(bb) && !/\\QLayout\{/.test(bb));
+});
+t('QLayout có đủ 5 đối số và ngoặc cân (mọi dạng câu)', () => {
+  const d = T.buildDocument(exam, {}); assert(bal(d), 'ngoặc lệch');
+  assert(/\\newcommand\{\\QLayout\}\[5\]/.test(d));
+});
+t('banner phần đi cùng câu đầu (không bị bỏ lẻ cuối trang)', () => { const d = T.buildDocument(exam, {}); assert(/\\newcommand\{\\Part\}\[4\]\{\\par\\sbox/.test(d) && /\\QStartH/.test(d)); });
 t('hình tikz thô cũng được', () => {
   const e = JSON.parse(JSON.stringify(exam)); e.parts[0].questions[1].figure = { tikz: '\\begin{tikzpicture}\\draw(0,0)--(1,1);\\end{tikzpicture}' };
   assert(T.buildDocument(e, {}).includes('\\draw(0,0)--(1,1)'));

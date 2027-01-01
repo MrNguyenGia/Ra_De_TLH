@@ -100,6 +100,8 @@ export interface ExamPreambleOptions {
   qGap?: string;
   textRatio?: string;
   figScale?: string;
+  /** Chiều cao tối đa của hình ở chế độ Tự động, ví dụ '4.3cm'. */
+  figMaxH?: string;
   lineGap?: string;
 }
 
@@ -107,7 +109,8 @@ export interface ExamBuildOptions extends ExamPreambleOptions {
   renderFigure?: (id: string, params?: Record<string, unknown>) => string;
   numbering?: 'restart' | 'continue';
   showPoints?: 'essay' | 'all' | false;
-  figPos?: 'side' | 'below';
+  /** 'auto' (mặc định): tự đo và chọn cách xếp gọn nhất; 'side'/'below': cố định kiểu cũ. */
+  figPos?: 'auto' | 'side' | 'below';
   answerKey?: boolean;
 }
 

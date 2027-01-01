@@ -37,6 +37,8 @@
       '\\newcommand{\\QGap}{' + (o.qGap || '0cm') + '}    % chỉnh thêm (được phép âm)',
       '\\newcommand{\\TextRatio}{' + (o.textRatio || '0.56') + '}   % tỉ lệ cột chữ khi có hình bên cạnh',
       '\\newcommand{\\FigScale}{' + (o.figScale || '0.85') + '}   % co giãn hình 0.7 … 1.5',
+      '\\newcommand{\\FigMaxWr}{0.42}   % chế độ Tự động: hình rộng tối đa 42% bề ngang trang',
+      '\\newcommand{\\FigMaxH}{' + (o.figMaxH || '4.3cm') + '}   % chế độ Tự động: hình cao tối đa',
       '\\newcommand{\\LineGap}{' + (o.lineGap || '0.75cm') + '}   % khoảng cách dòng kẻ (luyện tập)',
       '\\newcommand{\\SoGD}{' + esc(m.soGD || '') + '}',
       '\\newcommand{\\Truong}{' + esc(m.truong || '') + '}',
@@ -58,7 +60,7 @@
       '\\setmainfont{Latin Modern Roman}',
       '\\setsansfont{texgyreheros}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]',
       '\\usepackage{amsmath,amssymb}',
-      '\\usepackage[top=2.35cm,bottom=2.1cm,left=1.9cm,right=1.9cm,headheight=15pt,footskip=1.05cm]{geometry}',
+      '\\usepackage[top=2.2cm,bottom=1.9cm,left=1.8cm,right=1.8cm,headheight=15pt,footskip=0.95cm]{geometry}',
       '\\usepackage[table]{xcolor}',
       '\\usepackage{graphicx,array,tabularx,enumitem,tasks,fancyhdr,lastpage,needspace}',
       '\\usepackage{tikz}',
@@ -118,18 +120,30 @@
 \vspace{4pt}}
 
 % ===================== BANNER PHẦN =====================
-\newcommand{\Part}[4]{\par\addvspace{9pt}\Needspace*{5\baselineskip}\noindent
+% Banner được cất vào hộp và chỉ in ra cùng câu đầu tiên của phần (không bao giờ bị bỏ lẻ cuối trang).
+\newsavebox{\bxPart}\newif\ifpartpend
+\newcommand{\PartBanner}[4]{\noindent
 \begin{tcolorbox}[enhanced,colback=accentlight,colframe=accentlight,boxrule=0pt,arc=3.5pt,left=0pt,right=7pt,top=3.4pt,bottom=3.4pt,
   overlay={\fill[accent,rounded corners=3.5pt]([xshift=0pt]frame.south west) rectangle ([xshift=2.15cm]frame.north west);}]
  \begin{tabular}{@{}>{\centering\arraybackslash}m{2.15cm}@{\hskip7pt}>{\raggedright\arraybackslash}m{\dimexpr\linewidth-2.15cm-7pt-7pt-1.9cm-14pt\relax}@{\hskip7pt}>{\raggedleft\arraybackslash}m{1.9cm}@{}}
   {\sffamily\bfseries\color{white}PHẦN #1} & {\small\sffamily\bfseries\color{accentdark}#2\ }{\small #3} & {\sffamily\bfseries\small\color{accentdark}#4}\\
  \end{tabular}
-\end{tcolorbox}\nopagebreak\vspace{3pt}}
+\end{tcolorbox}}
+\newcommand{\Part}[4]{\par\sbox{\bxPart}{\begin{minipage}{\linewidth}\PartBanner{#1}{#2}{#3}{#4}\end{minipage}}\global\partpendtrue}
+\newcommand{\FlushPart}{\ifpartpend\par\addvspace{9pt}\nointerlineskip\copy\bxPart\par\nopagebreak\vspace{3pt}\global\partpendfalse\fi}
 
 % ===================== NHÃN CÂU HỎI =====================
 \newcommand{\Qbadge}[1]{\tikz[baseline=(b.base)]\node[fill=accent,text=white,rounded corners=2.4pt,inner xsep=5.2pt,inner ysep=2pt,font=\sffamily\bfseries\small](b){Câu #1};}
 \newcommand{\Qpts}[1]{{\sffamily\footnotesize\color{accentdark}(#1\,điểm)}}
-\newcommand{\Qgap}[1]{\par\addvspace{\dimexpr\QBase+\QGap\relax}\Needspace*{#1\baselineskip}}
+% đầu mỗi câu: khoảng cách + giữ chỗ (cần #1 chiều cao); nếu là câu đầu của phần thì cả banner đi cùng câu
+\newcommand{\QStartH}[1]{\par
+ \ifpartpend
+   \addvspace{9pt}\Needspace*{\dimexpr#1+\ht\bxPart+\dp\bxPart+\QBase\relax}%
+   \nointerlineskip\copy\bxPart\par\nopagebreak\addvspace{\dimexpr\QBase*3/4\relax}\global\partpendfalse
+ \else
+   \addvspace{\dimexpr\QBase+\QGap\relax}\Needspace*{#1}%
+ \fi}
+\newcommand{\Qgap}[1]{\QStartH{#1\baselineskip}}
 \newcommand{\Qlab}[2]{\noindent\Qbadge{#1}\,\ifx\relax#2\relax\else\Qpts{#2}\,\fi}
 
 % hình bên cạnh chữ (tỉ lệ \TextRatio)
@@ -137,6 +151,63 @@
  \begin{minipage}[t]{\dimexpr\TextRatio\linewidth\relax}\vspace{0pt}#1\end{minipage}\hfill
  \begin{minipage}[t]{\dimexpr\linewidth-\TextRatio\linewidth-0.02\linewidth\relax}\vspace{0pt}\centering\scalebox{\FigScale}{#2}\end{minipage}\par}
 \newcommand{\FigBelow}[1]{\par\smallskip\begin{center}\scalebox{\FigScale}{#1}\end{center}\vspace{-2pt}}
+
+% ---- CHẾ ĐỘ TỰ ĐỘNG: đo thật rồi chọn cách xếp gọn nhất, không lãng phí chỗ ----
+% \QLayout{auto}{đề bài}{đuôi (phương án / ý đúng sai / ô đáp số) bề ngang đủ}{đuôi bề ngang hẹp}{hình}
+%  A: hình bên phải đề bài, đuôi nằm dưới, suốt bề ngang        B: hình bên phải, đuôi nằm cạnh hình (dưới đề bài)
+%  C: hình nằm giữa, dưới đề bài (chỉ dùng khi tiết kiệm rõ rệt)
+% Hình tự co lại cho vừa (rộng tối đa \FigMaxWr bề ngang, cao tối đa \FigMaxH); cả câu không bị ngắt giữa hai trang.
+\newsavebox{\bxFigRaw}\newsavebox{\bxFigC}\newsavebox{\bxFig}\newsavebox{\bxStemN}\newsavebox{\bxStemF}\newsavebox{\bxTailF}\newsavebox{\bxTailN}\newsavebox{\bxLeft}\newsavebox{\bxOut}
+\newdimen\qFw \newdimen\qWt \newdimen\qHf \newdimen\qHs \newdimen\qHsf \newdimen\qHtf \newdimen\qHtn \newdimen\qHa \newdimen\qHb \newdimen\qHc \newdimen\qHl \newdimen\qHm \newdimen\qOff
+\newcommand{\BoxH}[1]{\dimexpr\ht#1+\dp#1\relax}
+\makeatletter\newcommand{\StripPt}[1]{\strip@pt#1}\makeatother
+\newcommand{\QTop}[1]{\vtop{\hrule height 0pt\vskip\qOff #1}}
+\newcommand{\QLayout}[5]{\par
+ \sbox{\bxFigRaw}{\scalebox{\FigScale}{#5}}%
+ \qFw=\wd\bxFigRaw \qHf=\BoxH\bxFigRaw \qHm=\dimexpr\FigMaxWr\linewidth\relax \qOff=\FigMaxH\relax
+ \ifdim\qFw>0pt\ifdim\qHf>0pt
+   \pgfmathsetmacro{\qK}{min(1,\StripPt\qHm/\StripPt\qFw,\StripPt\qOff/\StripPt\qHf)}%
+ \else\def\qK{1}\fi\else\def\qK{1}\fi
+ \sbox{\bxFig}{\scalebox{\qK}{\copy\bxFigRaw}}%
+ % cách C: hình được phép rộng hơn (tối đa 64% bề ngang)
+ \qHm=\dimexpr0.64\linewidth\relax
+ \ifdim\qFw>0pt\ifdim\qHf>0pt
+   \pgfmathsetmacro{\qKc}{min(1,\StripPt\qHm/\StripPt\qFw,\StripPt\qOff/\StripPt\qHf)}%
+ \else\def\qKc{1}\fi\else\def\qKc{1}\fi
+ \sbox{\bxFigC}{\scalebox{\qKc}{\copy\bxFigRaw}}%
+ \qFw=\wd\bxFig \qWt=\dimexpr\linewidth-\qFw-0.035\linewidth\relax
+ \sbox{\bxStemN}{\begin{minipage}[t]{\qWt}\vspace{0pt}\noindent#2\par\end{minipage}}%
+ \sbox{\bxStemF}{\begin{minipage}[t]{\linewidth}\vspace{0pt}\noindent#2\par\end{minipage}}%
+ \sbox{\bxTailF}{\begin{minipage}[t]{\linewidth}\vspace{0pt}#3\end{minipage}}%
+ \sbox{\bxTailN}{\begin{minipage}[t]{\qWt}\vspace{0pt}#4\end{minipage}}%
+ \qHf=\BoxH\bxFig \qHs=\BoxH\bxStemN \qHsf=\BoxH\bxStemF \qHtf=\BoxH\bxTailF \qHtn=\BoxH\bxTailN
+ % A
+ \qHa=\qHs \ifdim\qHf>\qHa\qHa=\qHf\fi \ifdim\qHtf>1pt \advance\qHa by 4pt\advance\qHa by\qHtf\fi
+ % B
+ \qHl=\qHs \ifdim\qHtn>1pt \advance\qHl by 4pt\advance\qHl by\qHtn\fi
+ \qHb=\qHl \ifdim\qHf>\qHb\qHb=\qHf\fi
+ % C
+ \qHc=\qHsf \advance\qHc by 6pt \advance\qHc by\BoxH\bxFigC \ifdim\qHtf>1pt \advance\qHc by 4pt\advance\qHc by\qHtf\fi
+ \def\qpick{A}\qHm=\qHa
+ \ifdim\qHb<\dimexpr\qHm-0.5cm\relax \def\qpick{B}\qHm=\qHb\fi
+ \def\qmode{#1}\def\qmodeAuto{auto}\def\qmodeBelow{below}%
+ \ifx\qmode\qmodeBelow \def\qpick{C}\else
+  \ifx\qmode\qmodeAuto \ifdim\qHc<\dimexpr\qHm-0.9cm\relax \def\qpick{C}\fi
+    \pgfmathparse{(\qK<0.72 && \qKc>\qK+0.2)?1:0}\ifnum\pgfmathresult>0 \def\qpick{C}\fi\fi\fi
+ \def\qC{C}\def\qB{B}%
+ \ifx\qpick\qC
+   \sbox{\bxOut}{\vbox{\hsize=\linewidth\copy\bxStemF\nointerlineskip\vskip6pt
+     \hbox to\linewidth{\hfil\copy\bxFigC\hfil}\ifdim\qHtf>1pt\nointerlineskip\vskip4pt\copy\bxTailF\fi}}%
+ \else\ifx\qpick\qB
+   \sbox{\bxLeft}{\vbox{\copy\bxStemN\ifdim\qHtn>1pt\nointerlineskip\vskip4pt\copy\bxTailN\fi}}%
+   \qOff=0pt \ifdim\qHl>\qHf \qOff=\dimexpr(\qHl-\qHf)/2\relax\fi
+   \sbox{\bxOut}{\vbox{\hbox to\linewidth{\vtop{\hrule height 0pt\copy\bxLeft}\hfill\QTop{\copy\bxFig}}}}%
+ \else
+   \qOff=0pt \ifdim\qHs>\qHf \qOff=\dimexpr(\qHs-\qHf)/2\relax\fi
+   \sbox{\bxOut}{\vbox{\hbox to\linewidth{\vtop{\hrule height 0pt\copy\bxStemN}\hfill\QTop{\copy\bxFig}}%
+     \ifdim\qHtf>1pt\nointerlineskip\vskip4pt\copy\bxTailF\fi}}%
+ \fi\fi
+ \QStartH{\BoxH\bxOut}\nointerlineskip\copy\bxOut\par}
 
 % ===================== TRẮC NGHIỆM =====================
 % nhãn tròn A–D; ở chế độ lời giải thì tròn đặc cho đáp án đúng (\CorrectNum = 1..4)
@@ -183,7 +254,7 @@
 \newcommand{\Sol}[2]{\ifsol\begin{solbox}\ifx\relax#1\relax\else{\sffamily\bfseries\color{accentdark}Đáp án: #1}\ \ \fi{\sffamily\bfseries\scriptsize\color{accent}$\bullet$\,LỜI GIẢI}\par\vspace{2pt}#2\end{solbox}\fi}
 
 % ===================== KẾT THÚC & BẢNG ĐÁP ÁN =====================
-\newcommand{\TheEnd}{\par\vspace{10pt}\begin{center}{\color{accent}\rule[0.35ex]{2.2cm}{0.5pt}}\ {\sffamily\bfseries\small\color{accentdark}HẾT}\ {\color{accent}\rule[0.35ex]{2.2cm}{0.5pt}}\\[3pt]
+\newcommand{\TheEnd}{\FlushPart\par\vspace{10pt}\begin{center}{\color{accent}\rule[0.35ex]{2.2cm}{0.5pt}}\ {\sffamily\bfseries\small\color{accentdark}HẾT}\ {\color{accent}\rule[0.35ex]{2.2cm}{0.5pt}}\\[3pt]
  {\footnotesize\itshape Thí sinh không được sử dụng tài liệu. Giám thị không giải thích gì thêm.}\end{center}}
 \newcommand{\KeyTitle}[1]{\par\vspace{5pt}\noindent{\sffamily\bfseries\small\color{accent}#1}\par\vspace{2pt}}
 \newcommand{\hc}[1]{{\color{white}\sffamily\bfseries #1}}
@@ -205,25 +276,52 @@
   }
   function hasFig(q) { return !!(q.figure && (q.figure.tikz || q.figure.template_id)); }
 
-  // đầu câu hỏi: khoảng cách + nhãn "Câu n" + đề bài (+ hình bên cạnh hoặc bên dưới)
+  // chế độ xếp hình: 'auto' (mặc định, TeX tự đo và chọn cách gọn nhất) | 'side' | 'below' (kiểu cũ, cố định)
+  function figMode(q, opts) {
+    var m = opts.figPos || 'auto';
+    return m === 'auto' ? 'auto' : (q.figPos || m);
+  }
+
+  // đầu câu hỏi kiểu cũ: khoảng cách + nhãn "Câu n" + đề bài (+ hình bên cạnh hoặc bên dưới)
   function qStart(n, pts, q, opts, type) {
     var head = '\\Qlab{' + n + '}{' + (pts || '') + '}\\ ';
     var fig = hasFig(q) ? renderFigure(q.figure, opts) : '';
     if (!fig) return '\\Qgap{' + (type === 'tf' ? 8 : 4) + '}\n' + head + q.stem + '\n';
-    if ((q.figPos || opts.figPos || 'side') === 'below') return '\\Qgap{5}\n' + head + q.stem + '\n\\FigBelow{' + fig + '}\n';
+    if (figMode(q, opts) === 'below') return '\\Qgap{5}\n' + head + q.stem + '\n\\FigBelow{' + fig + '}\n';
     return '\\Qgap{' + (type === 'tf' ? 14 : 9) + '}\n\\SideBySide{' + head + q.stem + '}{' + fig + '}\n';
+  }
+
+  // Một câu hoàn chỉnh = đề bài + hình + "đuôi" (phương án / ý đúng sai / ô đáp số / dòng kẻ).
+  // Có hình và ở chế độ tự động -> \QLayout (đo thật, chọn cách xếp gọn nhất). Còn lại -> kiểu cũ.
+  function qBlock(n, pts, q, opts, type, tailFull, tailNarrow) {
+    var fig = hasFig(q) ? renderFigure(q.figure, opts) : '';
+    if (fig && figMode(q, opts) === 'auto') {
+      var head = '\\Qlab{' + n + '}{' + (pts || '') + '}\\ ';
+      return '\\QLayout{auto}{' + head + q.stem + '}{' + tailFull + '}{' + (tailNarrow == null ? tailFull : tailNarrow) + '}{' + fig + '}\n';
+    }
+    return qStart(n, pts, q, opts, type) + tailFull + '\n';
+  }
+
+  // số cột phương án khi đặt cạnh hình (cột hẹp hơn trang đầy đủ)
+  function narrowCols(q, cols) {
+    var m = Math.max.apply(null, (q.options || []).map(plainLen));
+    if (cols === 4) return m <= 7 ? 4 : m <= 16 ? 2 : 1;
+    if (cols === 2) return m <= 16 ? 2 : 1;
+    return cols;
+  }
+  function mcqTail(q, cols) {
+    return '\\MCQ{' + cols + '}{' + q.options.slice(0, 4).join('}{') + '}{' + (LET.indexOf(q.answer) + 1) + '}';
   }
 
   function renderMCQ(q, n, pts, opts) {
     var cols = q.cols || autoCols(q.options);
-    var s = qStart(n, pts, q, opts);
-    s += '\\MCQ{' + cols + '}{' + q.options.slice(0, 4).join('}{') + '}{' + (LET.indexOf(q.answer) + 1) + '}\n';
+    var s = qBlock(n, pts, q, opts, 'mcq', mcqTail(q, cols), mcqTail(q, q.cols ? cols : narrowCols(q, cols)));
     if (q.solution) s += '\\Sol{' + q.answer + '}{' + q.solution + '}\n';
     return s;
   }
   function renderTF(q, n, pts, opts) {
-    var s = qStart(n, pts, q, opts, 'tf');
-    s += '\\begin{TFlist}\n' + q.items.map(function (it) { return '\\TFi{' + it.text + '}{' + (it.truth ? 1 : 0) + '}'; }).join('\n') + '\n\\end{TFlist}\n';
+    var tail = '\\begin{TFlist}\n' + q.items.map(function (it) { return '\\TFi{' + it.text + '}{' + (it.truth ? 1 : 0) + '}'; }).join('\n') + '\n\\end{TFlist}';
+    var s = qBlock(n, pts, q, opts, 'tf', tail, tail);
     if (q.solution) {
       var ans = q.items.map(function (it, i) { return 'abcd'[i] + ') ' + (it.truth ? 'Đúng' : 'Sai'); }).join(';\\ ');
       s += '\\Sol{' + ans + '}{' + q.solution + '}\n';
@@ -231,14 +329,14 @@
     return s;
   }
   function renderShort(q, n, pts, opts) {
-    var s = qStart(n, pts, q, opts);
-    s += '\\ShortBox{' + q.answer + '}\n';
+    var tail = '\\ShortBox{' + q.answer + '}';
+    var s = qBlock(n, pts, q, opts, 'short', tail, tail);
     if (q.solution) s += '\\Sol{' + q.answer + '}{' + q.solution + '}\n';
     return s;
   }
   function renderEssay(q, n, pts, opts) {
-    var s = qStart(n, pts, q, opts);
-    s += '\\Lines{' + (q.lines || 5) + '}\n';
+    var tail = '\\Lines{' + (q.lines || 5) + '}';
+    var s = qBlock(n, pts, q, opts, 'essay', tail, tail);
     if (q.solution) s += '\\Sol{' + (q.answer || '') + '}{' + q.solution + '}\n';
     return s;
   }
@@ -313,7 +411,7 @@
     var mode = o.mode || 'exam';
     var doc = buildPreamble({
       theme: o.theme, mode: mode, meta: exam.meta, figurePrelude: o.figurePrelude || (root.FigureLibrary && root.FigureLibrary.PRELUDE),
-      qBase: o.qBase, qGap: o.qGap, textRatio: o.textRatio, figScale: o.figScale, lineGap: o.lineGap
+      qBase: o.qBase, qGap: o.qGap, textRatio: o.textRatio, figScale: o.figScale, figMaxH: o.figMaxH, lineGap: o.lineGap
     });
     doc += '\n\\begin{document}\n\\MakeTitle\n\n' + b.body + '\n\\TheEnd\n';
     if (o.answerKey !== false && mode === 'solution') doc += '\n' + renderAnswerKey(b.key);

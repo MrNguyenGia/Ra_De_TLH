@@ -421,13 +421,16 @@ export function ExamStylePanel({ prefs, onChange, compact = false }: ExamStylePa
                 onChange={(e) =>
                   onChange({
                     ...prefs,
-                    figPos: e.target.value === 'below' ? 'below' : 'side',
+                    figPos:
+                      e.target.value === 'below' ? 'below' : e.target.value === 'side' ? 'side' : 'auto',
+                    figPosV2: true,
                   })
                 }
                 className="control-input w-full px-2 py-1.5 text-xs bg-white"
               >
-                <option value="side">Bên cạnh chữ</option>
-                <option value="below">Dưới đề bài</option>
+                <option value="auto">Tự động – gọn nhất (khuyên dùng)</option>
+                <option value="side">Bên cạnh chữ (cố định)</option>
+                <option value="below">Dưới đề bài (cố định)</option>
               </select>
             </div>
 
