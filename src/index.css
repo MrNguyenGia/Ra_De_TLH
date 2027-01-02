@@ -144,6 +144,11 @@
   .bottom-nav [aria-current="page"] { @apply text-brand; }
 }
 
+/* Chừa chỗ cho nút nổi "Khóa Gemini của tôi" ở góc dưới trái khi bật REQUIRE_USER_KEY=1. */
+body:has([data-testid="khoa-mo"]) .app-sidebar > div:last-child {
+  padding-bottom: 3.25rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

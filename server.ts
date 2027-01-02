@@ -23,6 +23,13 @@ import {
 import { chuyenMauLuuTruThanhMauHinh } from './src/utils/customDiagramBank.ts';
 import { docCauHinhDangNhap, taoMiddlewareDangNhap } from './src/utils/firebaseIdToken.ts';
 import { docHanChotMs, taoMiddlewareHanChot } from './src/utils/hanChotVercel.ts';
+import {
+  docCauHinhKhoaRieng,
+  KhoNganTheoKhoa,
+  nguCanhGemini,
+  taoMiddlewareKhoaRieng,
+  trangThaiKhoaChoGiaoDien,
+} from './src/utils/khoaGeminiRieng.ts';
 import { canBangDapAnTracNghiem } from './src/utils/examShuffler.ts';
 import {
   chiaKeHoachThanhNhom,
@@ -114,7 +121,14 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
 function getGeminiClient(timeoutMs = 22000): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  // Khóa riêng của người dùng (header x-gemini-key) được middleware đặt vào ngữ cảnh của lượt xử lý; không có thì dùng khóa máy chủ.
+  const nc = nguCanhGemini.getStore();
+  if (nc?.nguon === 'thieu') {
+    throw new Error(
+      'Ứng dụng này yêu cầu dùng khóa Gemini của chính bạn. Hãy bấm nút "Khóa Gemini" để dán khóa (lấy miễn phí tại aistudio.google.com/apikey).',
+    );
+  }
+  const apiKey = nc?.khoa ?? process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
       'Chưa cấu hình GEMINI_API_KEY hợp lệ. Vui lòng thiết lập khóa API trong phần Settings > Secrets.',
@@ -144,13 +158,36 @@ export const geminiQueue = new GeminiQueue({
   },
 });
 
+const khoNganTheoKhoa = new KhoNganTheoKhoa(
+  () =>
+    new GeminiQueue({
+      maxPerMinute: 4,
+      maxRetries: 4,
+      onWait: (waitMs, reason) => {
+        for (const listener of waitListeners) {
+          listener(waitMs, reason);
+        }
+      },
+    }),
+);
+
+/** Hàng đợi của lượt xử lý hiện tại: riêng theo khóa của người dùng, hoặc hàng đợi chung của máy chủ. */
+function hangDoiHienTai(): GeminiQueue {
+  return nguCanhGemini.getStore()?.queue ?? geminiQueue;
+}
+
+/** Danh sách model đã hết hạn mức ngày của lượt hiện tại (riêng theo khóa, hoặc chung của máy chủ). */
+function modelDaHetHienTai(): Set<string> {
+  return nguCanhGemini.getStore()?.daHetModel ?? exhaustedModels;
+}
+
 export function updateGeminiQueueRateLimit(planLimitPerMinute?: number): number {
   const num = Number(planLimitPerMinute);
   const effective =
     Number.isFinite(num) && num >= 1
       ? Math.max(1, Math.floor(num) - 1)
       : 4;
-  geminiQueue.maxPerMinute = effective;
+  hangDoiHienTai().maxPerMinute = effective;
   return effective;
 }
 
@@ -178,6 +215,8 @@ async function generateJsonWithGemini(
     stream?: boolean;
   },
 ): Promise<string> {
+  const exhaustedModels = modelDaHetHienTai();
+  const geminiQueue = hangDoiHienTai();
   const primaryModel = options?.model?.trim() || 'gemini-4-hydrogen';
   const fallbackModel = 'gemini-3.5-flash-lite';
   const canUseFallback =
@@ -1354,7 +1393,7 @@ async function chayCongChatLuongServer(
   dailyQuotaExhausted: boolean;
   geminiCallsUsed: number;
 }> {
-  const startCalls = geminiQueue.callCount;
+  const startCalls = hangDoiHienTai().callCount;
   let dailyQuotaExhausted = false;
 
   // Normalize & strip stale quality snapshot while preserving valid cached kiemDinh
@@ -1617,7 +1656,7 @@ async function chayCongChatLuongServer(
     questions: syncedQuestions,
     report,
     dailyQuotaExhausted,
-    geminiCallsUsed: geminiQueue.callCount - startCalls,
+    geminiCallsUsed: hangDoiHienTai().callCount - startCalls,
   };
 }
 
@@ -1640,6 +1679,10 @@ export async function buildApp() {
   const cauHinhDangNhap = docCauHinhDangNhap(process.env);
   app.use('/api', taoMiddlewareDangNhap(cauHinhDangNhap) as unknown as express.RequestHandler);
   app.use(express.json({ limit: '30mb' }));
+  // Chọn khóa Gemini cho từng lượt: khóa riêng của người dùng (header x-gemini-key) hoặc khóa máy chủ.
+  // Đặt SAU express.json() để ngữ cảnh không bị mất khi đọc dữ liệu gửi lên.
+  const cauHinhKhoaRieng = docCauHinhKhoaRieng(process.env);
+  app.use('/api', taoMiddlewareKhoaRieng(cauHinhKhoaRieng, khoNganTheoKhoa) as unknown as express.RequestHandler);
 
   const tikzjaxDist = path.resolve(__dirname, 'node_modules/@rod2ik/tikzjax/dist');
   app.use('/tikzjax', express.static(tikzjaxDist, { maxAge: '1d' }));
@@ -1653,12 +1696,36 @@ export async function buildApp() {
     res.json({ ok: true });
   });
 
+  // Giao diện hỏi: tài khoản này có cần tự nhập khóa Gemini không? (dungKhoaChung=true: được dùng khóa của máy chủ)
+  app.get('/api/khoa-trang-thai', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(trangThaiKhoaChoGiaoDien(cauHinhKhoaRieng, (req as unknown as { emailDaXacThuc?: string | null }).emailDaXacThuc));
+  });
+
+  // Kiểm tra nhanh một khóa Gemini (liệt kê 1 model, không tốn lượt tạo nội dung). Không lưu khóa.
+  app.post('/api/kiem-tra-khoa', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const ai = getGeminiClient(15000);
+      const trang = await ai.models.list({ config: { pageSize: 1 } });
+      void trang;
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = String((err as { message?: unknown })?.message ?? err);
+      if (/API key not valid|API_KEY_INVALID|invalid api key|PERMISSION_DENIED|\b(400|401|403)\b/i.test(msg)) {
+        res.status(400).json({ error: 'Google không chấp nhận khóa này. Hãy tạo khóa mới tại aistudio.google.com/apikey rồi dán lại.', code: 'khoa_gemini_sai' });
+        return;
+      }
+      res.status(502).json({ error: 'Chưa kiểm tra được khóa lúc này (không kết nối được Google). Bạn vẫn có thể lưu khóa và thử tạo đề.', code: 'khong_kiem_tra_duoc' });
+    }
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
 
   app.get('/api/queue-status', (_req, res) => {
-    res.json(geminiQueue.getStatus());
+    res.json(hangDoiHienTai().getStatus());
   });
 
   app.post('/api/red-team', async (req, res) => {
@@ -3539,7 +3606,7 @@ export async function buildApp() {
       let skippedDueToQuota = false;
 
       for (const batch of chunk(withFigures, 4)) {
-        if (geminiQueue.dayExhausted) {
+        if (hangDoiHienTai().dayExhausted) {
           skippedDueToQuota = true;
           break;
         }

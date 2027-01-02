@@ -133,3 +133,15 @@ test('middleware: tắt thì cho qua; bật thì chặn /api/* trừ đường d
   assert.equal(lo.status, 403);
   assert.equal((await chay(cfg(), 'GET', '/auth-check')).next, false, 'auth-check phải đăng nhập');
 });
+
+test('middleware đăng nhập: đã xác thực thì ghi email vào req.emailDaXacThuc cho các bước sau', async () => {
+  const { privateKey, boKhoa } = await dungKhoa();
+  const c = cfg();
+  const token = await kyToken(privateKey, { email: 'Thay@Gmail.com' });
+  const req: { method: string; path: string; headers: Record<string, string>; emailDaXacThuc?: string | null } = { method: 'POST', path: '/x', headers: { authorization: `Bearer ${token}` } };
+  let next = false;
+  const res = { status() { return res; }, json() { return res; }, setHeader() { return res; } };
+  await taoMiddlewareDangNhap(c, boKhoa)(req, res, () => { next = true; });
+  assert.equal(next, true);
+  assert.equal(req.emailDaXacThuc, 'thay@gmail.com');
+});

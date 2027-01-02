@@ -96,7 +96,7 @@ export async function xacThucIdToken(
 }
 
 // Kiểu tối thiểu để không phụ thuộc express khi test
-interface Req { method: string; path: string; headers: Record<string, string | string[] | undefined> }
+interface Req { method: string; path: string; headers: Record<string, string | string[] | undefined>; emailDaXacThuc?: string | null }
 interface Res { status(n: number): Res; json(b: unknown): unknown; setHeader(k: string, v: string): unknown }
 type Next = () => void;
 
@@ -106,7 +106,10 @@ export function taoMiddlewareDangNhap(cfg: CauHinhDangNhap, boKhoa?: JWTVerifyGe
     if (!cfg.batBuoc) return next();
     if (req.method === 'OPTIONS' || DUONG_DAN_MO.has(req.path)) return next();
     const kq = await xacThucIdToken(layBearer(req.headers.authorization), cfg, boKhoa);
-    if (kq.ok) return next();
+    if (kq.ok) {
+      req.emailDaXacThuc = kq.email; // để các bước sau (ví dụ chọn khóa Gemini) biết người dùng là ai
+      return next();
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.status(kq.trangThai).json({ error: kq.lyDo, code: kq.ma });
   };

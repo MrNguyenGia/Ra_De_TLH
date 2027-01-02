@@ -1,0 +1,1009 @@
+PROMPT BƯỚC 20: MỖI NGƯỜI DÙNG KHÓA GEMINI (API) CỦA CHÍNH HỌ
+====================================================================================================
+(dán nguyên văn vào Google AI Studio, chế độ Build; làm SAU Bước 17, 18, 19)
+
+BỐI CẢNH: BƯỚC 20 — MỖI NGƯỜI ĐĂNG NHẬP TỰ DÙNG HẠN MỨC GEMINI CỦA MÌNH.
+Hiện nay mọi người đăng nhập đều gọi Gemini bằng khóa GEMINI_API_KEY của chủ app (đặt trên Vercel), nên dùng chung hạn mức của chủ app.
+Bước này thêm chế độ mới (TẮT mặc định, bật bằng biến môi trường trên Vercel):
+- REQUIRE_USER_KEY=1 : mỗi người phải dán khóa Gemini của chính họ (lấy miễn phí tại aistudio.google.com/apikey).
+- OWNER_EMAILS=email1,email2 : các Gmail này (chủ app) vẫn được dùng khóa GEMINI_API_KEY của máy chủ mà không phải nhập khóa. Cần REQUIRE_LOGIN=1 để máy chủ biết email.
+Cách hoạt động:
+A. Giao diện: sau đăng nhập, app hỏi máy chủ /api/khoa-trang-thai. Nếu cần khóa riêng thì hiện màn "Nhập khóa Gemini của bạn" (có hướng dẫn 3 bước, nút hiện/ẩn khóa, nút "Kiểm tra và lưu khóa"). Khóa chỉ được nhớ trong localStorage của trình duyệt người đó; KHÔNG lên Firebase, KHÔNG lưu trên máy chủ. Có nút nhỏ "Khóa Gemini của tôi" ở góc dưới trái để xem (dạng che AIza…xxxx), đổi hoặc xóa khóa.
+B. Mỗi lệnh /api của app tự gắn header x-gemini-key (src/main.tsx cài qua caiFetchCoKhoaGemini).
+C. Máy chủ (middleware đặt SAU express.json): có khóa hợp lệ -> dùng khóa đó cho đúng lượt ấy; không có khóa mà không thuộc OWNER_EMAILS -> trả 403 mã can_khoa_gemini; khóa sai dạng -> 400. Mỗi khóa có hàng đợi lượt/phút và danh sách "model hết hạn mức ngày" RIÊNG (AsyncLocalStorage), nên người này hết hạn mức không ảnh hưởng người khác hay chủ app. Khóa không bị lưu và không bị ghi vào nhật ký.
+D. Khi REQUIRE_USER_KEY không bật (ví dụ chạy trong AI Studio): mọi thứ chạy như cũ.
+
+QUY TẮC KHI TẠO FILE / SỬA FILE TỪ PROMPT NÀY
+- File mới / ghi đè: tạo đúng đường dẫn, chép NGUYÊN VĂN nội dung giữa "===== FILE: ... =====" và "===== HẾT FILE: ... =====" (không gồm hai dòng đánh dấu). Không sửa, không "tối ưu", không đổi tên hàm hay tên data-testid.
+- Sửa file có sẵn: chỉ làm đúng các chỗ sửa được nêu. Mỗi chỗ có "TÌM" (đoạn có sẵn để định vị) và "MÃ MỚI" (chép nguyên văn, giữa <<<MÃ MỚI và >>>HẾT MÃ MỚI) thay cho đoạn TÌM. Không đổi gì khác trong file đó.
+- Không thêm thư viện (không cần cài lại).
+- Tuyệt đối không ghi khóa API, mật khẩu, mã đăng nhập (token), email người dùng hay nội dung câu hỏi vào nhật ký (console.log) hay vào mã nguồn.
+- Không đưa khóa Gemini của người dùng vào biến VITE_ và không lưu vào Firebase/Firestore.
+
+----------------------------------------------------------------------------------------------------
+NỘI DUNG PROMPT 20
+----------------------------------------------------------------------------------------------------
+PHẦN 1 — TẠO FILE MỚI / GHI ĐÈ (chép nguyên văn):
+
+===== FILE: src/utils/khoaGeminiDinhDang.ts =====
+// Quy ước chung (giao diện + máy chủ) cho "khóa Gemini riêng của người dùng".
+// Khóa đi kèm mỗi lệnh /api qua header này; máy chủ chỉ dùng cho đúng lệnh đó, không lưu, không ghi log.
+export const HEADER_KHOA_GEMINI = 'x-gemini-key';
+
+/** Khóa từ Google AI Studio thường dạng "AIza..." (39 ký tự). Chỉ kiểm tra hình dạng để chặn nhầm lẫn, không đoán đúng/sai. */
+export function dinhDangKhoaHopLe(khoa: string): boolean {
+  return /^[A-Za-z0-9_-]{20,128}$/.test(khoa);
+}
+
+/** Bỏ khoảng trắng/xuống dòng/dấu ngoặc kép thừa khi người dùng dán khóa. */
+export function chuanHoaKhoaDan(raw: string): string {
+  return (raw ?? '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, '');
+}
+
+/** Hiện khóa dạng che: AIza…k3Fw */
+export function cheKhoa(khoa: string): string {
+  if (khoa.length <= 8) return '••••';
+  return `${khoa.slice(0, 4)}…${khoa.slice(-4)}`;
+}
+===== HẾT FILE: src/utils/khoaGeminiDinhDang.ts =====
+
+===== FILE: src/utils/khoaGeminiDinhDang.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cheKhoa, chuanHoaKhoaDan, dinhDangKhoaHopLe } from './khoaGeminiDinhDang.ts';
+
+test('dinhDangKhoaHopLe: chấp nhận khóa dạng AIza..., từ chối chuỗi lạ', () => {
+  assert.equal(dinhDangKhoaHopLe('AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q'), true);
+  assert.equal(dinhDangKhoaHopLe('ngan'), false);
+  assert.equal(dinhDangKhoaHopLe('co khoang trang AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3'), false);
+  assert.equal(dinhDangKhoaHopLe('AIza\nSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q'), false);
+  assert.equal(dinhDangKhoaHopLe('x'.repeat(129)), false);
+  assert.equal(dinhDangKhoaHopLe('Đ'.repeat(30)), false);
+});
+
+test('chuanHoaKhoaDan: bỏ khoảng trắng, xuống dòng, dấu ngoặc kép khi dán', () => {
+  assert.equal(chuanHoaKhoaDan('  "AIzaABC123"\n'), 'AIzaABC123');
+  assert.equal(chuanHoaKhoaDan("'AIza ABC\t123'"), 'AIzaABC123');
+  assert.equal(chuanHoaKhoaDan(''), '');
+});
+
+test('cheKhoa: không lộ phần giữa của khóa', () => {
+  const k = 'AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q';
+  const c = cheKhoa(k);
+  assert.equal(c, 'AIza…p6Q'.replace('p6Q', k.slice(-4)));
+  assert.ok(!c.includes('A1b2C3'));
+  assert.equal(cheKhoa('abc'), '••••');
+});
+===== HẾT FILE: src/utils/khoaGeminiDinhDang.test.ts =====
+
+===== FILE: src/utils/khoaGeminiRieng.ts =====
+// Phía MÁY CHỦ: quyết định mỗi lệnh /api dùng khóa Gemini nào.
+//
+// Biến môi trường (Vercel / máy chủ):
+//   REQUIRE_USER_KEY=1        bật chế độ "mỗi người dùng khóa Gemini của chính họ"
+//   OWNER_EMAILS=a@gmail.com  (tùy chọn) email được dùng khóa GEMINI_API_KEY của máy chủ; cần REQUIRE_LOGIN=1 để biết email
+//
+// Quy tắc (khi REQUIRE_USER_KEY=1):
+//   - Có header x-gemini-key hợp lệ  -> dùng khóa đó (cả chủ lẫn người khác)
+//   - Không có khóa, email thuộc OWNER_EMAILS -> dùng khóa máy chủ
+//   - Còn lại -> từ chối 403, mã can_khoa_gemini
+// Khi REQUIRE_USER_KEY không bật: dùng khóa máy chủ như trước (header nếu có và hợp lệ vẫn được ưu tiên).
+import { createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { DUONG_DAN_MO } from './firebaseIdToken.ts';
+import { GeminiQueue, type GeminiQueueOptions } from './geminiQueue.ts';
+import { HEADER_KHOA_GEMINI, dinhDangKhoaHopLe } from './khoaGeminiDinhDang.ts';
+
+export interface CauHinhKhoaRieng {
+  yeuCauKhoaRieng: boolean;
+  chuSoHuu: string[]; // email chữ thường
+}
+
+export function docCauHinhKhoaRieng(env: Record<string, string | undefined>): CauHinhKhoaRieng {
+  const bat = (env.REQUIRE_USER_KEY ?? '').trim().toLowerCase();
+  return {
+    yeuCauKhoaRieng: bat === '1' || bat === 'true' || bat === 'yes',
+    chuSoHuu: (env.OWNER_EMAILS ?? '')
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  };
+}
+
+export type NguonKhoa = 'rieng' | 'chung' | 'thieu' | 'sai_dinh_dang';
+
+export function quyetDinhNguonKhoa(
+  cfg: CauHinhKhoaRieng,
+  email: string | null | undefined,
+  headerKhoa: string | string[] | undefined,
+): { nguon: NguonKhoa; khoa: string | null } {
+  const raw = Array.isArray(headerKhoa) ? headerKhoa[0] : headerKhoa;
+  const khoa = (raw ?? '').trim();
+  if (khoa) {
+    if (!dinhDangKhoaHopLe(khoa)) return { nguon: 'sai_dinh_dang', khoa: null };
+    return { nguon: 'rieng', khoa };
+  }
+  if (!cfg.yeuCauKhoaRieng) return { nguon: 'chung', khoa: null };
+  if (email && cfg.chuSoHuu.includes(email.toLowerCase())) return { nguon: 'chung', khoa: null };
+  return { nguon: 'thieu', khoa: null };
+}
+
+/** Dấu vân tay ngắn của khóa (không thể suy ngược ra khóa) dùng làm tên ngăn riêng trong bộ nhớ. */
+export function dauVanTayKhoa(khoa: string): string {
+  return createHash('sha256').update(khoa).digest('hex').slice(0, 16);
+}
+
+export interface NganKhoa {
+  queue: GeminiQueue;
+  daHetModel: Set<string>;
+  lanCuoi: number;
+}
+
+/** Mỗi khóa riêng có hàng đợi (giới hạn lượt/phút) và danh sách "model đã hết hạn mức ngày" của riêng nó, để người này hết hạn mức không ảnh hưởng người khác. */
+export class KhoNganTheoKhoa {
+  private readonly map = new Map<string, NganKhoa>();
+  constructor(
+    private readonly tao: () => GeminiQueue,
+    private readonly toiDa = 200,
+    private readonly now: () => number = Date.now,
+  ) {}
+  lay(dauVanTay: string): NganKhoa {
+    let n = this.map.get(dauVanTay);
+    if (!n) {
+      if (this.map.size >= this.toiDa) {
+        let cuNhat: string | null = null;
+        let t = Infinity;
+        for (const [k, v] of this.map) if (v.lanCuoi < t) { t = v.lanCuoi; cuNhat = k; }
+        if (cuNhat) this.map.delete(cuNhat);
+      }
+      n = { queue: this.tao(), daHetModel: new Set(), lanCuoi: this.now() };
+      this.map.set(dauVanTay, n);
+    }
+    n.lanCuoi = this.now();
+    return n;
+  }
+  get soLuong(): number { return this.map.size; }
+}
+
+export interface NguCanhGemini {
+  nguon: NguonKhoa;
+  khoa: string | null;
+  queue: GeminiQueue | null; // null = dùng hàng đợi mặc định của máy chủ
+  daHetModel: Set<string> | null;
+}
+
+export const nguCanhGemini = new AsyncLocalStorage<NguCanhGemini>();
+
+/** Đường dẫn /api không cần khóa Gemini (không gọi AI). */
+export const DUONG_DAN_KHONG_CAN_KHOA = new Set<string>([...DUONG_DAN_MO, '/auth-check', '/khoa-trang-thai']);
+
+interface Req { method: string; path: string; headers: Record<string, string | string[] | undefined>; emailDaXacThuc?: string | null }
+interface Res { status(n: number): Res; json(b: unknown): unknown; setHeader(k: string, v: string): unknown }
+
+export const LOI_CAN_KHOA =
+  'Ứng dụng này yêu cầu dùng khóa Gemini của chính bạn. Hãy bấm nút "Khóa Gemini" để dán khóa (lấy miễn phí tại aistudio.google.com/apikey).';
+export const LOI_KHOA_SAI_DINH_DANG = 'Khóa Gemini không đúng dạng (chỉ gồm chữ, số, dấu gạch; dài 20–128 ký tự). Hãy dán lại khóa.';
+
+/**
+ * Gắn SAU express.json() (để ngữ cảnh không bị mất khi đọc dữ liệu gửi lên) và SAU middleware đăng nhập.
+ * Đặt ngữ cảnh cho cả lượt xử lý: getGeminiClient() và hàng đợi đọc từ đây.
+ */
+export function taoMiddlewareKhoaRieng(cfg: CauHinhKhoaRieng, kho: KhoNganTheoKhoa) {
+  return (req: Req, res: Res, next: () => void) => {
+    const q = quyetDinhNguonKhoa(cfg, req.emailDaXacThuc, req.headers[HEADER_KHOA_GEMINI]);
+    if (q.nguon === 'sai_dinh_dang') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(400).json({ error: LOI_KHOA_SAI_DINH_DANG, code: 'khoa_gemini_sai_dinh_dang' });
+      return;
+    }
+    if (q.nguon === 'thieu' && !DUONG_DAN_KHONG_CAN_KHOA.has(req.path)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({ error: LOI_CAN_KHOA, code: 'can_khoa_gemini' });
+      return;
+    }
+    if (q.nguon === 'rieng' && q.khoa) {
+      const ngan = kho.lay(dauVanTayKhoa(q.khoa));
+      nguCanhGemini.run({ nguon: 'rieng', khoa: q.khoa, queue: ngan.queue, daHetModel: ngan.daHetModel }, next);
+      return;
+    }
+    nguCanhGemini.run({ nguon: q.nguon, khoa: null, queue: null, daHetModel: null }, next);
+  };
+}
+
+/** Trả lời /api/khoa-trang-thai cho giao diện. */
+export function trangThaiKhoaChoGiaoDien(cfg: CauHinhKhoaRieng, email: string | null | undefined) {
+  const dungKhoaChung = !cfg.yeuCauKhoaRieng || Boolean(email && cfg.chuSoHuu.includes(email.toLowerCase()));
+  return { yeuCau: cfg.yeuCauKhoaRieng, dungKhoaChung };
+}
+
+export type { GeminiQueueOptions };
+===== HẾT FILE: src/utils/khoaGeminiRieng.ts =====
+
+===== FILE: src/utils/khoaGeminiRieng.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import { GeminiQueue } from './geminiQueue.ts';
+import {
+  dauVanTayKhoa,
+  docCauHinhKhoaRieng,
+  KhoNganTheoKhoa,
+  nguCanhGemini,
+  quyetDinhNguonKhoa,
+  taoMiddlewareKhoaRieng,
+  trangThaiKhoaChoGiaoDien,
+  type CauHinhKhoaRieng,
+} from './khoaGeminiRieng.ts';
+
+const KHOA_A = 'AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const KHOA_B = 'AIzaSyBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+const bat: CauHinhKhoaRieng = { yeuCauKhoaRieng: true, chuSoHuu: ['thay@gmail.com'] };
+const tat: CauHinhKhoaRieng = { yeuCauKhoaRieng: false, chuSoHuu: [] };
+
+test('docCauHinhKhoaRieng: đọc REQUIRE_USER_KEY và OWNER_EMAILS (chữ thường)', () => {
+  assert.deepEqual(docCauHinhKhoaRieng({}), { yeuCauKhoaRieng: false, chuSoHuu: [] });
+  const c = docCauHinhKhoaRieng({ REQUIRE_USER_KEY: '1', OWNER_EMAILS: ' Thay@Gmail.com, b@x.vn ' });
+  assert.equal(c.yeuCauKhoaRieng, true);
+  assert.deepEqual(c.chuSoHuu, ['thay@gmail.com', 'b@x.vn']);
+  assert.equal(docCauHinhKhoaRieng({ REQUIRE_USER_KEY: '0' }).yeuCauKhoaRieng, false);
+});
+
+test('quyetDinhNguonKhoa: khóa riêng > khóa chung của chủ > thiếu', () => {
+  assert.deepEqual(quyetDinhNguonKhoa(bat, 'nguoi@gmail.com', KHOA_A), { nguon: 'rieng', khoa: KHOA_A });
+  assert.equal(quyetDinhNguonKhoa(bat, 'nguoi@gmail.com', undefined).nguon, 'thieu');
+  assert.equal(quyetDinhNguonKhoa(bat, null, undefined).nguon, 'thieu');
+  assert.equal(quyetDinhNguonKhoa(bat, 'THAY@gmail.com', undefined).nguon, 'chung');
+  // chủ có nhập khóa riêng thì dùng khóa riêng
+  assert.equal(quyetDinhNguonKhoa(bat, 'thay@gmail.com', KHOA_B).nguon, 'rieng');
+  // chế độ tắt: như cũ (khóa máy chủ), nhưng khóa riêng hợp lệ vẫn được dùng
+  assert.equal(quyetDinhNguonKhoa(tat, null, undefined).nguon, 'chung');
+  assert.equal(quyetDinhNguonKhoa(tat, null, KHOA_A).nguon, 'rieng');
+  // sai dạng
+  assert.equal(quyetDinhNguonKhoa(bat, 'thay@gmail.com', 'ngan').nguon, 'sai_dinh_dang');
+  assert.equal(quyetDinhNguonKhoa(bat, null, [KHOA_A, KHOA_B]).khoa, KHOA_A);
+});
+
+test('dauVanTayKhoa: ổn định, khác nhau giữa hai khóa, không chứa khóa', () => {
+  assert.equal(dauVanTayKhoa(KHOA_A), dauVanTayKhoa(KHOA_A));
+  assert.notEqual(dauVanTayKhoa(KHOA_A), dauVanTayKhoa(KHOA_B));
+  assert.equal(dauVanTayKhoa(KHOA_A).length, 16);
+  assert.ok(!KHOA_A.includes(dauVanTayKhoa(KHOA_A)));
+});
+
+test('KhoNganTheoKhoa: mỗi khóa một hàng đợi riêng, đầy thì bỏ khóa lâu không dùng nhất', () => {
+  let t = 0;
+  const kho = new KhoNganTheoKhoa(() => new GeminiQueue({ maxPerMinute: 4 }), 2, () => ++t);
+  const a = kho.lay('a');
+  const b = kho.lay('b');
+  assert.notEqual(a.queue, b.queue);
+  assert.equal(kho.lay('a'), a);
+  kho.lay('c'); // đầy (2) -> bỏ 'b' (lâu nhất)
+  assert.equal(kho.soLuong, 2);
+  assert.equal(kho.lay('a'), a);
+  assert.notEqual(kho.lay('b'), b);
+  a.daHetModel.add('m');
+  assert.equal(kho.lay('a').daHetModel.has('m'), true);
+  assert.equal(kho.lay('c').daHetModel.has('m'), false);
+});
+
+test('trangThaiKhoaChoGiaoDien', () => {
+  assert.deepEqual(trangThaiKhoaChoGiaoDien(tat, null), { yeuCau: false, dungKhoaChung: true });
+  assert.deepEqual(trangThaiKhoaChoGiaoDien(bat, 'thay@gmail.com'), { yeuCau: true, dungKhoaChung: true });
+  assert.deepEqual(trangThaiKhoaChoGiaoDien(bat, 'nguoi@gmail.com'), { yeuCau: true, dungKhoaChung: false });
+  assert.deepEqual(trangThaiKhoaChoGiaoDien(bat, null), { yeuCau: true, dungKhoaChung: false });
+});
+
+async function chayApp(cfg: CauHinhKhoaRieng) {
+  const app = express();
+  const kho = new KhoNganTheoKhoa(() => new GeminiQueue({ maxPerMinute: 4 }));
+  // giả lập middleware đăng nhập: email lấy từ header thử nghiệm
+  app.use('/api', (req, _res, next) => {
+    const e = req.headers['x-test-email'];
+    (req as unknown as { emailDaXacThuc?: string | null }).emailDaXacThuc = typeof e === 'string' ? e : null;
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
+  app.use('/api', taoMiddlewareKhoaRieng(cfg, kho) as unknown as express.RequestHandler);
+  app.post('/api/x', async (req, res) => {
+    // đọc ngữ cảnh SAU nhiều lần chờ bất đồng bộ, như các route gọi Gemini thật
+    await new Promise((r) => setTimeout(r, 30 + Math.floor(Math.random() * 30)));
+    await Promise.resolve();
+    const nc = nguCanhGemini.getStore();
+    res.json({ nguon: nc?.nguon, khoa: nc?.khoa, coQueue: Boolean(nc?.queue), body: req.body });
+  });
+  app.get('/api/auth-check', (_req, res) => res.json({ nguon: nguCanhGemini.getStore()?.nguon }));
+  const server = await new Promise<import('node:http').Server>((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)); });
+  return { port: (server.address() as AddressInfo).port, dong: () => new Promise<void>((r) => server.close(() => r())), kho };
+}
+
+const goi = (port: number, path: string, h: Record<string, string> = {}, method = 'POST') =>
+  fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { 'Content-Type': 'application/json', ...h }, body: method === 'POST' ? JSON.stringify({ a: 1 }) : undefined });
+
+test('middleware: thiếu khóa -> 403 can_khoa_gemini; sai dạng -> 400; đường dẫn không cần khóa vẫn qua', async () => {
+  const s = await chayApp(bat);
+  const r1 = await goi(s.port, '/api/x', { 'x-test-email': 'nguoi@gmail.com' });
+  assert.equal(r1.status, 403);
+  const j1 = (await r1.json()) as { code: string; error: string };
+  assert.equal(j1.code, 'can_khoa_gemini');
+  assert.match(j1.error, /khóa Gemini/);
+  const r2 = await goi(s.port, '/api/x', { 'x-gemini-key': 'ngan' });
+  assert.equal(r2.status, 400);
+  assert.equal(((await r2.json()) as { code: string }).code, 'khoa_gemini_sai_dinh_dang');
+  const r3 = await goi(s.port, '/api/auth-check', {}, 'GET');
+  assert.equal(r3.status, 200);
+  await s.dong();
+});
+
+test('middleware: chủ (OWNER_EMAILS) không cần khóa; khóa riêng đi vào ngữ cảnh kể cả sau nhiều lần await', async () => {
+  const s = await chayApp(bat);
+  const rc = await goi(s.port, '/api/x', { 'x-test-email': 'thay@gmail.com' });
+  assert.equal(rc.status, 200);
+  const jc = (await rc.json()) as { nguon: string; khoa: string | null; coQueue: boolean; body: { a: number } };
+  assert.equal(jc.nguon, 'chung');
+  assert.equal(jc.khoa, null);
+  assert.equal(jc.coQueue, false);
+  assert.equal(jc.body.a, 1); // express.json vẫn đọc được dữ liệu
+
+  // 12 lượt chạy song song với hai khóa khác nhau: mỗi lượt chỉ thấy khóa của mình
+  const kq = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => goi(s.port, '/api/x', { 'x-test-email': 'nguoi@gmail.com', 'x-gemini-key': i % 2 ? KHOA_A : KHOA_B }).then(async (r) => ({ i, j: (await r.json()) as { nguon: string; khoa: string; coQueue: boolean } }))),
+  );
+  for (const { i, j } of kq) {
+    assert.equal(j.nguon, 'rieng');
+    assert.equal(j.khoa, i % 2 ? KHOA_A : KHOA_B);
+    assert.equal(j.coQueue, true);
+  }
+  assert.equal(s.kho.soLuong, 2);
+  await s.dong();
+});
+
+test('chế độ tắt: không chặn ai, không đổi ngữ cảnh khi không có khóa riêng', async () => {
+  const s = await chayApp(tat);
+  const r = await goi(s.port, '/api/x');
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as { nguon: string }).nguon, 'chung');
+  await s.dong();
+});
+===== HẾT FILE: src/utils/khoaGeminiRieng.test.ts =====
+
+===== FILE: src/utils/khoaGeminiTrinhDuyet.ts =====
+// Phía TRÌNH DUYỆT: nhớ khóa Gemini riêng của người dùng trên máy họ và tự gắn vào mọi lệnh /api của app.
+// Khóa chỉ nằm trong localStorage của trình duyệt này; không gửi lên Firebase, không lưu trên máy chủ.
+import { HEADER_KHOA_GEMINI, chuanHoaKhoaDan, dinhDangKhoaHopLe } from './khoaGeminiDinhDang.ts';
+
+export const KHOA_LUU_TRU = 'rade.geminiKey.v1';
+
+interface KhoLuu { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
+
+let boNho: string | null = null; // dự phòng khi trình duyệt chặn localStorage (chế độ riêng tư...)
+
+function kho(): KhoLuu | null {
+  try {
+    return (globalThis as unknown as { localStorage?: KhoLuu }).localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function docKhoaDaLuu(k: KhoLuu | null = kho()): string | null {
+  try {
+    const v = k?.getItem(KHOA_LUU_TRU) ?? boNho;
+    const sach = chuanHoaKhoaDan(v ?? '');
+    return sach && dinhDangKhoaHopLe(sach) ? sach : null;
+  } catch {
+    return boNho;
+  }
+}
+
+/** Lưu khóa. Trả về false nếu khóa sai dạng. */
+export function luuKhoa(khoaDan: string, k: KhoLuu | null = kho()): boolean {
+  const sach = chuanHoaKhoaDan(khoaDan);
+  if (!dinhDangKhoaHopLe(sach)) return false;
+  boNho = sach;
+  try {
+    k?.setItem(KHOA_LUU_TRU, sach);
+  } catch {
+    // chỉ giữ trong bộ nhớ của tab
+  }
+  return true;
+}
+
+export function xoaKhoa(k: KhoLuu | null = kho()): void {
+  boNho = null;
+  try {
+    k?.removeItem(KHOA_LUU_TRU);
+  } catch {
+    // bỏ qua
+  }
+}
+
+const MAU_KHOA_SAI = /API key not valid|API_KEY_INVALID|API key expired|invalid api key/i;
+
+function laApiCungNguon(input: RequestInfo | URL, goc: string): boolean {
+  try {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const u = new URL(raw, goc);
+    return u.origin === new URL(goc).origin && u.pathname.startsWith('/api/');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Gắn header x-gemini-key vào mọi lệnh /api cùng tên miền khi người dùng đã lưu khóa; và đổi lỗi "API key not valid"
+ * của Google thành lời nhắn tiếng Việt. Cài một lần. Trả hàm gỡ.
+ */
+export function caiFetchCoKhoaGemini(
+  layKhoa: () => string | null = () => docKhoaDaLuu(),
+  moi: { fetch: typeof fetch; location: { href: string } } = globalThis as unknown as { fetch: typeof fetch; location: { href: string } },
+): () => void {
+  if ((moi.fetch as unknown as { __khoaGemini?: boolean }).__khoaGemini) return () => {};
+  const goc = moi.fetch;
+  const bao: typeof fetch = async (input, init) => {
+    if (!laApiCungNguon(input, moi.location.href)) return goc(input, init);
+    const headers = new Headers(init?.headers ?? (typeof input === 'object' && 'headers' in input ? (input as Request).headers : undefined));
+    if (!headers.has(HEADER_KHOA_GEMINI)) {
+      const khoa = layKhoa();
+      if (khoa) headers.set(HEADER_KHOA_GEMINI, khoa);
+    }
+    const res = await goc(input, { ...init, headers });
+    if (res.ok) return res;
+    const kieu = (res.headers.get('content-type') || '').toLowerCase();
+    if (!kieu.includes('json')) return res;
+    try {
+      const j = (await res.clone().json()) as { error?: unknown; code?: unknown };
+      if (typeof j.error === 'string' && MAU_KHOA_SAI.test(j.error)) {
+        return new Response(
+          JSON.stringify({
+            code: 'khoa_gemini_sai',
+            error: 'Google không chấp nhận khóa Gemini của bạn (sai hoặc đã bị thu hồi). Hãy bấm nút "Khóa Gemini" để dán khóa mới (aistudio.google.com/apikey).',
+          }),
+          { status: res.status, statusText: res.statusText, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+        );
+      }
+    } catch {
+      // không phải JSON hợp lệ: trả nguyên
+    }
+    return res;
+  };
+  (bao as unknown as { __khoaGemini?: boolean }).__khoaGemini = true;
+  moi.fetch = bao;
+  return () => {
+    if (moi.fetch === bao) moi.fetch = goc;
+  };
+}
+===== HẾT FILE: src/utils/khoaGeminiTrinhDuyet.ts =====
+
+===== FILE: src/utils/khoaGeminiTrinhDuyet.test.ts =====
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { caiFetchCoKhoaGemini, docKhoaDaLuu, KHOA_LUU_TRU, luuKhoa, xoaKhoa } from './khoaGeminiTrinhDuyet.ts';
+
+const KHOA = 'AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+function khoGia(truoc: Record<string, string> = {}) {
+  const m = new Map(Object.entries(truoc));
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m };
+}
+
+test('luuKhoa / docKhoaDaLuu / xoaKhoa: lưu đúng dạng, từ chối sai dạng, xóa sạch', () => {
+  const k = khoGia();
+  assert.equal(luuKhoa('ngan', k), false);
+  assert.equal(docKhoaDaLuu(k), null);
+  assert.equal(luuKhoa(`  "${KHOA}"\n`, k), true);
+  assert.equal(k.m.get(KHOA_LUU_TRU), KHOA);
+  assert.equal(docKhoaDaLuu(k), KHOA);
+  xoaKhoa(k);
+  assert.equal(k.m.has(KHOA_LUU_TRU), false);
+  assert.equal(docKhoaDaLuu(k), null);
+});
+
+test('docKhoaDaLuu: bỏ qua giá trị hỏng trong localStorage', () => {
+  assert.equal(docKhoaDaLuu(khoGia({ [KHOA_LUU_TRU]: 'xx' })), null);
+});
+
+function moiTruong(tra: (url: string, init: RequestInit) => Response) {
+  const goi: Array<{ url: string; headers: Headers }> = [];
+  const moi = {
+    location: { href: 'https://ra.example/' },
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      goi.push({ url, headers: new Headers(init?.headers) });
+      return tra(url, init ?? {});
+    }) as typeof fetch,
+  };
+  return { moi, goi };
+}
+
+test('caiFetchCoKhoaGemini: gắn header x-gemini-key cho /api cùng nguồn, không gắn cho nơi khác', async () => {
+  const { moi, goi } = moiTruong(() => new Response('{}', { headers: { 'content-type': 'application/json' } }));
+  const go = caiFetchCoKhoaGemini(() => KHOA, moi);
+  await moi.fetch('/api/generate-questions', { method: 'POST' });
+  await moi.fetch('https://khac.example/api/x');
+  await moi.fetch('/tikzjax/x.js');
+  assert.equal(goi[0].headers.get('x-gemini-key'), KHOA);
+  assert.equal(goi[1].headers.get('x-gemini-key'), null);
+  assert.equal(goi[2].headers.get('x-gemini-key'), null);
+  go();
+});
+
+test('caiFetchCoKhoaGemini: chưa có khóa thì không gắn; header có sẵn được giữ; cài hai lần không chồng', async () => {
+  const { moi, goi } = moiTruong(() => new Response('{}', { headers: { 'content-type': 'application/json' } }));
+  let khoa: string | null = null;
+  caiFetchCoKhoaGemini(() => khoa, moi);
+  const bao = moi.fetch;
+  caiFetchCoKhoaGemini(() => khoa, moi);
+  assert.equal(moi.fetch, bao);
+  await moi.fetch('/api/a');
+  assert.equal(goi[0].headers.get('x-gemini-key'), null);
+  khoa = KHOA;
+  await moi.fetch('/api/a', { headers: { 'x-gemini-key': 'KHOA_THU' } });
+  assert.equal(goi[1].headers.get('x-gemini-key'), 'KHOA_THU');
+  await moi.fetch('/api/a');
+  assert.equal(goi[2].headers.get('x-gemini-key'), KHOA);
+});
+
+test('caiFetchCoKhoaGemini: lỗi "API key not valid" của Google -> lời nhắn tiếng Việt, các lỗi khác giữ nguyên', async () => {
+  const { moi } = moiTruong((url) =>
+    url.endsWith('/sai')
+      ? new Response(JSON.stringify({ error: '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}' }), { status: 500, headers: { 'content-type': 'application/json' } })
+      : new Response(JSON.stringify({ error: 'Hết hạn mức', code: 'x' }), { status: 429, headers: { 'content-type': 'application/json' } }),
+  );
+  caiFetchCoKhoaGemini(() => KHOA, moi);
+  const r = await moi.fetch('/api/sai');
+  assert.equal(r.status, 500);
+  const j = (await r.json()) as { code: string; error: string };
+  assert.equal(j.code, 'khoa_gemini_sai');
+  assert.match(j.error, /Khóa Gemini/);
+  const r2 = await moi.fetch('/api/khac');
+  assert.equal(r2.status, 429);
+  assert.equal(((await r2.json()) as { error: string }).error, 'Hết hạn mức');
+});
+===== HẾT FILE: src/utils/khoaGeminiTrinhDuyet.test.ts =====
+
+===== FILE: src/components/KhoaGeminiGate.tsx =====
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { AlertCircle, CheckCircle2, ExternalLink, Eye, EyeOff, KeyRound, X } from 'lucide-react';
+import { cheKhoa, chuanHoaKhoaDan, dinhDangKhoaHopLe, HEADER_KHOA_GEMINI } from '../utils/khoaGeminiDinhDang.ts';
+import { docKhoaDaLuu, luuKhoa, xoaKhoa } from '../utils/khoaGeminiTrinhDuyet.ts';
+
+interface TrangThaiKhoa { yeuCau: boolean; dungKhoaChung: boolean }
+
+function FormKhoa({ onXong, onDong, batBuoc }: { onXong: () => void; onDong?: () => void; batBuoc: boolean }) {
+  const [gia, setGia] = useState('');
+  const [hien, setHien] = useState(false);
+  const [dang, setDang] = useState(false);
+  const [loi, setLoi] = useState<string | null>(null);
+  const [daLuu, setDaLuu] = useState<string | null>(() => docKhoaDaLuu());
+
+  const luu = useCallback(async () => {
+    const khoa = chuanHoaKhoaDan(gia);
+    if (!dinhDangKhoaHopLe(khoa)) {
+      setLoi('Khóa chưa đúng dạng. Khóa Gemini thường bắt đầu bằng "AIza" và dài khoảng 39 ký tự. Hãy sao chép lại từ Google AI Studio.');
+      return;
+    }
+    setDang(true);
+    setLoi(null);
+    try {
+      const r = await fetch('/api/kiem-tra-khoa', { method: 'POST', headers: { [HEADER_KHOA_GEMINI]: khoa } });
+      if (r.status === 400 || r.status === 401 || r.status === 403) {
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
+        setLoi(String(j.error ?? 'Google không chấp nhận khóa này.'));
+        return;
+      }
+      // mã khác (ví dụ không kết nối được Google): vẫn cho lưu, báo lỗi thật khi tạo đề
+      luuKhoa(khoa);
+      setDaLuu(khoa);
+      setGia('');
+      onXong();
+    } catch {
+      luuKhoa(khoa);
+      setDaLuu(khoa);
+      setGia('');
+      onXong();
+    } finally {
+      setDang(false);
+    }
+  }, [gia, onXong]);
+
+  return (
+    <div className="space-y-3" data-testid="khoa-form">
+      <ol className="text-sm text-slate-700 list-decimal pl-5 space-y-1">
+        <li>
+          Mở{' '}
+          <a className="text-blue-700 underline inline-flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+            aistudio.google.com/apikey <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+          </a>{' '}
+          bằng Gmail của bạn.
+        </li>
+        <li>Bấm <b>Create API key</b> (Tạo khóa API), rồi sao chép khóa.</li>
+        <li>Dán vào ô dưới đây. Khóa chỉ được nhớ trên trình duyệt này.</li>
+      </ol>
+      {daLuu ? (
+        <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2 flex items-center gap-2" data-testid="khoa-da-luu">
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          Đang dùng khóa <code>{cheKhoa(daLuu)}</code> của bạn.
+        </p>
+      ) : null}
+      <div className="flex gap-2">
+        <input
+          type={hien ? 'text' : 'password'}
+          value={gia}
+          onChange={(e) => setGia(e.target.value)}
+          placeholder="Dán khóa Gemini (AIza…)"
+          autoComplete="off"
+          spellCheck={false}
+          data-testid="khoa-o-nhap"
+          className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+        <button type="button" onClick={() => setHien((v) => !v)} className="btn-ghost px-2 cursor-pointer" aria-label={hien ? 'Ẩn khóa' : 'Hiện khóa'}>
+          {hien ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+        </button>
+      </div>
+      {loi ? (
+        <p className="flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3" role="alert" data-testid="khoa-loi">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          {loi}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => void luu()}
+          disabled={dang || !gia.trim()}
+          data-testid="khoa-luu"
+          className="btn-primary px-4 py-2 text-sm cursor-pointer disabled:opacity-50"
+        >
+          {dang ? 'Đang kiểm tra…' : 'Kiểm tra và lưu khóa'}
+        </button>
+        {daLuu ? (
+          <button
+            type="button"
+            onClick={() => {
+              xoaKhoa();
+              setDaLuu(null);
+              onXong(); // cho cổng cập nhật: không còn khóa -> (người không phải chủ) quay lại màn nhập khóa
+            }}
+            data-testid="khoa-xoa"
+            className="btn-ghost px-3 py-2 text-sm cursor-pointer"
+          >
+            Xóa khóa khỏi máy này
+          </button>
+        ) : null}
+        {onDong && !batBuoc ? (
+          <button type="button" onClick={onDong} className="btn-ghost px-3 py-2 text-sm cursor-pointer">
+            Đóng
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Bọc bên trong LoginGate. Hỏi máy chủ /api/khoa-trang-thai: nếu máy chủ yêu cầu mỗi người dùng khóa Gemini riêng
+ * (REQUIRE_USER_KEY=1) và tài khoản này không thuộc OWNER_EMAILS thì chặn tới khi người dùng dán khóa.
+ * Máy chủ không bật chế độ này (ví dụ chạy trong AI Studio) thì không hiện gì thêm.
+ */
+export function KhoaGeminiGate({ children }: { children: ReactNode }) {
+  const [tt, setTt] = useState<TrangThaiKhoa | null | 'loi'>(null);
+  const [coKhoa, setCoKhoa] = useState<boolean>(() => docKhoaDaLuu() !== null);
+  const [moHop, setMoHop] = useState(false);
+
+  useEffect(() => {
+    let huy = false;
+    (async () => {
+      try {
+        const r = await fetch('/api/khoa-trang-thai');
+        const j = r.ok ? ((await r.json()) as TrangThaiKhoa) : null;
+        if (!huy) setTt(j && typeof j.yeuCau === 'boolean' ? j : 'loi');
+      } catch {
+        if (!huy) setTt('loi');
+      }
+    })();
+    return () => {
+      huy = true;
+    };
+  }, []);
+
+  if (tt === null) return <p className="p-6 text-sm text-slate-600" data-testid="khoa-dang-kiem-tra">Đang kiểm tra…</p>;
+  // máy chủ cũ / không trả lời: không chặn, app chạy như trước
+  if (tt === 'loi' || !tt.yeuCau) return <>{children}</>;
+
+  const phaiNhap = !tt.dungKhoaChung && !coKhoa;
+  if (phaiNhap) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-slate-50 p-4" data-testid="khoa-gate">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+          <div className="flex items-center gap-3">
+            <KeyRound className="w-7 h-7 text-blue-600 shrink-0" aria-hidden="true" />
+            <div>
+              <h1 className="text-lg font-semibold text-slate-900">Nhập khóa Gemini của bạn</h1>
+              <p className="text-sm text-slate-600">Khi tạo đề, app dùng hạn mức Gemini của chính tài khoản Google của bạn.</p>
+            </div>
+          </div>
+          <FormKhoa batBuoc onXong={() => setCoKhoa(docKhoaDaLuu() !== null)} />
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <>
+      {children}
+      <button
+        type="button"
+        onClick={() => setMoHop(true)}
+        data-testid="khoa-mo"
+        className="fixed bottom-3 left-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white/95 px-3 py-1.5 text-xs text-slate-700 shadow cursor-pointer hover:bg-white"
+      >
+        <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+        {coKhoa ? 'Khóa Gemini của tôi' : 'Khóa Gemini (đang dùng khóa chung)'}
+      </button>
+      {moHop ? (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" data-testid="khoa-hop">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">Khóa Gemini của tôi</h2>
+              <button type="button" onClick={() => setMoHop(false)} aria-label="Đóng" className="btn-ghost p-1 cursor-pointer">
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <FormKhoa
+              batBuoc={false}
+              onXong={() => {
+                setCoKhoa(docKhoaDaLuu() !== null);
+                setMoHop(false);
+              }}
+              onDong={() => setMoHop(false)}
+            />
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+===== HẾT FILE: src/components/KhoaGeminiGate.tsx =====
+
+===== FILE: src/main.tsx =====
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import 'katex/dist/katex.min.css';
+import App from './App.tsx';
+import { LoginGate } from './components/LoginGate.tsx';
+import { KhoaGeminiGate } from './components/KhoaGeminiGate.tsx';
+import './index.css';
+import { caiFetchAnToan } from './utils/apiFetchAnToan.ts';
+import { caiFetchCoKhoaGemini } from './utils/khoaGeminiTrinhDuyet.ts';
+
+// Trang lỗi chữ thường của Vercel/máy chủ -> JSON có lời nhắn tiếng Việt (phải cài TRƯỚC khi app chạy).
+caiFetchAnToan();
+// Nếu người dùng đã lưu khóa Gemini riêng thì tự gắn vào mọi lệnh /api (cài SAU caiFetchAnToan để bọc ngoài).
+caiFetchCoKhoaGemini();
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <LoginGate>
+      <KhoaGeminiGate>
+        <App />
+      </KhoaGeminiGate>
+    </LoginGate>
+  </StrictMode>,
+);
+===== HẾT FILE: src/main.tsx =====
+
+PHẦN 2 — SỬA server.ts (10 chỗ):
+
+CHỖ SỬA — thêm import ngay SAU dòng import hanChotVercel (đầu file)
+TÌM (đoạn có sẵn):
+import { docHanChotMs, taoMiddlewareHanChot } from './src/utils/hanChotVercel.ts';
+<<<MÃ MỚI
+import { docHanChotMs, taoMiddlewareHanChot } from './src/utils/hanChotVercel.ts';
+import {
+  docCauHinhKhoaRieng,
+  KhoNganTheoKhoa,
+  nguCanhGemini,
+  taoMiddlewareKhoaRieng,
+  trangThaiKhoaChoGiaoDien,
+} from './src/utils/khoaGeminiRieng.ts';
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — đầu hàm getGeminiClient: đọc khóa từ ngữ cảnh của lượt (thay đúng 1 dòng `const apiKey = ...`)
+TÌM (đoạn có sẵn):
+function getGeminiClient(timeoutMs = 22000): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+<<<MÃ MỚI
+function getGeminiClient(timeoutMs = 22000): GoogleGenAI {
+  // Khóa riêng của người dùng (header x-gemini-key) được middleware đặt vào ngữ cảnh của lượt xử lý; không có thì dùng khóa máy chủ.
+  const nc = nguCanhGemini.getStore();
+  if (nc?.nguon === 'thieu') {
+    throw new Error(
+      'Ứng dụng này yêu cầu dùng khóa Gemini của chính bạn. Hãy bấm nút "Khóa Gemini" để dán khóa (lấy miễn phí tại aistudio.google.com/apikey).',
+    );
+  }
+  const apiKey = nc?.khoa ?? process.env.GEMINI_API_KEY;
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — ngay TRƯỚC hàm `export function updateGeminiQueueRateLimit` (thêm khối mới) và sửa 1 dòng trong hàm đó
+TÌM (đoạn có sẵn):
+export function updateGeminiQueueRateLimit(planLimitPerMinute?: number): number {
+  const num = Number(planLimitPerMinute);
+  const effective =
+    Number.isFinite(num) && num >= 1
+      ? Math.max(1, Math.floor(num) - 1)
+      : 4;
+  geminiQueue.maxPerMinute = effective;
+<<<MÃ MỚI
+const khoNganTheoKhoa = new KhoNganTheoKhoa(
+  () =>
+    new GeminiQueue({
+      maxPerMinute: 4,
+      maxRetries: 4,
+      onWait: (waitMs, reason) => {
+        for (const listener of waitListeners) {
+          listener(waitMs, reason);
+        }
+      },
+    }),
+);
+
+/** Hàng đợi của lượt xử lý hiện tại: riêng theo khóa của người dùng, hoặc hàng đợi chung của máy chủ. */
+function hangDoiHienTai(): GeminiQueue {
+  return nguCanhGemini.getStore()?.queue ?? geminiQueue;
+}
+
+/** Danh sách model đã hết hạn mức ngày của lượt hiện tại (riêng theo khóa, hoặc chung của máy chủ). */
+function modelDaHetHienTai(): Set<string> {
+  return nguCanhGemini.getStore()?.daHetModel ?? exhaustedModels;
+}
+
+export function updateGeminiQueueRateLimit(planLimitPerMinute?: number): number {
+  const num = Number(planLimitPerMinute);
+  const effective =
+    Number.isFinite(num) && num >= 1
+      ? Math.max(1, Math.floor(num) - 1)
+      : 4;
+  hangDoiHienTai().maxPerMinute = effective;
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — đầu hàm generateJsonWithGemini: thêm 2 dòng ngay TRƯỚC dòng `const primaryModel = ...` (trong hàm này, 2 tên này che 2 biến chung cùng tên)
+TÌM (đoạn có sẵn):
+): Promise<string> {
+  const primaryModel = options?.model?.trim() || 'gemini-4-hydrogen';
+<<<MÃ MỚI
+): Promise<string> {
+  const exhaustedModels = modelDaHetHienTai();
+  const geminiQueue = hangDoiHienTai();
+  const primaryModel = options?.model?.trim() || 'gemini-4-hydrogen';
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — trong hàm kiểm định chất lượng (chỗ khai báo startCalls)
+TÌM (đoạn có sẵn):
+  const startCalls = geminiQueue.callCount;
+<<<MÃ MỚI
+  const startCalls = hangDoiHienTai().callCount;
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — cuối cùng của hàm đó (dòng geminiCallsUsed)
+TÌM (đoạn có sẵn):
+    geminiCallsUsed: geminiQueue.callCount - startCalls,
+<<<MÃ MỚI
+    geminiCallsUsed: hangDoiHienTai().callCount - startCalls,
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — trong buildApp(): thêm 4 dòng ngay SAU dòng `app.use(express.json({ limit: '30mb' }));`
+TÌM (đoạn có sẵn):
+  app.use(express.json({ limit: '30mb' }));
+<<<MÃ MỚI
+  app.use(express.json({ limit: '30mb' }));
+  // Chọn khóa Gemini cho từng lượt: khóa riêng của người dùng (header x-gemini-key) hoặc khóa máy chủ.
+  // Đặt SAU express.json() để ngữ cảnh không bị mất khi đọc dữ liệu gửi lên.
+  const cauHinhKhoaRieng = docCauHinhKhoaRieng(process.env);
+  app.use('/api', taoMiddlewareKhoaRieng(cauHinhKhoaRieng, khoNganTheoKhoa) as unknown as express.RequestHandler);
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — thêm 2 route mới ngay TRƯỚC route `app.get('/api/health', ...)`
+TÌM (đoạn có sẵn):
+  app.get('/api/health', (_req, res) => {
+<<<MÃ MỚI
+  // Giao diện hỏi: tài khoản này có cần tự nhập khóa Gemini không? (dungKhoaChung=true: được dùng khóa của máy chủ)
+  app.get('/api/khoa-trang-thai', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(trangThaiKhoaChoGiaoDien(cauHinhKhoaRieng, (req as unknown as { emailDaXacThuc?: string | null }).emailDaXacThuc));
+  });
+
+  // Kiểm tra nhanh một khóa Gemini (liệt kê 1 model, không tốn lượt tạo nội dung). Không lưu khóa.
+  app.post('/api/kiem-tra-khoa', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const ai = getGeminiClient(15000);
+      const trang = await ai.models.list({ config: { pageSize: 1 } });
+      void trang;
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = String((err as { message?: unknown })?.message ?? err);
+      if (/API key not valid|API_KEY_INVALID|invalid api key|PERMISSION_DENIED|\b(400|401|403)\b/i.test(msg)) {
+        res.status(400).json({ error: 'Google không chấp nhận khóa này. Hãy tạo khóa mới tại aistudio.google.com/apikey rồi dán lại.', code: 'khoa_gemini_sai' });
+        return;
+      }
+      res.status(502).json({ error: 'Chưa kiểm tra được khóa lúc này (không kết nối được Google). Bạn vẫn có thể lưu khóa và thử tạo đề.', code: 'khong_kiem_tra_duoc' });
+    }
+  });
+
+  app.get('/api/health', (_req, res) => {
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — route /api/queue-status
+TÌM (đoạn có sẵn):
+    res.json(geminiQueue.getStatus());
+<<<MÃ MỚI
+    res.json(hangDoiHienTai().getStatus());
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — route /api/review-figures (trong vòng lặp `for (const batch of chunk(withFigures, 4))`)
+TÌM (đoạn có sẵn):
+        if (geminiQueue.dayExhausted) {
+          skippedDueToQuota = true;
+<<<MÃ MỚI
+        if (hangDoiHienTai().dayExhausted) {
+          skippedDueToQuota = true;
+>>>HẾT MÃ MỚI
+
+PHẦN 3 — SỬA src/utils/firebaseIdToken.ts (2 chỗ):
+
+CHỖ SỬA — giao diện Req: thêm trường emailDaXacThuc (thay đúng 1 dòng)
+TÌM (đoạn có sẵn):
+interface Req { method: string; path: string; headers: Record<string, string | string[] | undefined> }
+<<<MÃ MỚI
+interface Req { method: string; path: string; headers: Record<string, string | string[] | undefined>; emailDaXacThuc?: string | null }
+>>>HẾT MÃ MỚI
+
+CHỖ SỬA — trong taoMiddlewareDangNhap: ghi email vào req khi xác thực thành công
+TÌM (đoạn có sẵn):
+    if (kq.ok) return next();
+<<<MÃ MỚI
+    if (kq.ok) {
+      req.emailDaXacThuc = kq.email; // để các bước sau (ví dụ chọn khóa Gemini) biết người dùng là ai
+      return next();
+    }
+>>>HẾT MÃ MỚI
+
+PHẦN 4 — THÊM VÀO CUỐI src/utils/firebaseIdToken.test.ts (giữ nguyên mọi thứ có sẵn, chỉ thêm đoạn sau vào cuối file):
+
+<<<MÃ MỚI
+test('middleware đăng nhập: đã xác thực thì ghi email vào req.emailDaXacThuc cho các bước sau', async () => {
+  const { privateKey, boKhoa } = await dungKhoa();
+  const c = cfg();
+  const token = await kyToken(privateKey, { email: 'Thay@Gmail.com' });
+  const req: { method: string; path: string; headers: Record<string, string>; emailDaXacThuc?: string | null } = { method: 'POST', path: '/x', headers: { authorization: `Bearer ${token}` } };
+  let next = false;
+  const res = { status() { return res; }, json() { return res; }, setHeader() { return res; } };
+  await taoMiddlewareDangNhap(c, boKhoa)(req, res, () => { next = true; });
+  assert.equal(next, true);
+  assert.equal(req.emailDaXacThuc, 'thay@gmail.com');
+});
+>>>HẾT MÃ MỚI
+
+PHẦN 5 — THÊM VÀO CUỐI .env.example (giữ nguyên mọi thứ có sẵn):
+
+<<<MÃ MỚI
+# --- Chế độ "mỗi người dùng khóa Gemini của chính họ" (đặt trên Vercel) ---
+# REQUIRE_USER_KEY=1 : bật. Người dùng tự dán khóa Gemini (aistudio.google.com/apikey); khóa nằm trong trình duyệt của họ.
+# OWNER_EMAILS       : (tùy chọn) các Gmail được dùng khóa GEMINI_API_KEY của máy chủ mà không cần tự nhập khóa. Cần REQUIRE_LOGIN=1.
+REQUIRE_USER_KEY=""
+OWNER_EMAILS=""
+>>>HẾT MÃ MỚI
+
+----------------------------------------------------------------------------------------------------
+SAU KHI DÁN XONG
+----------------------------------------------------------------------------------------------------
+1. Chạy kiểm tra kiểu và các bài test (npm run lint nếu có; test: npx tsx --test). Không được có lỗi.
+2. Trong AI Studio KHÔNG cần đặt REQUIRE_USER_KEY (để trống) — app ở AI Studio chạy như cũ với khóa của AI Studio.
+3. Bấm Save to GitHub. Vercel sẽ tự build lại.
+4. Trên Vercel > Settings > Environment Variables thêm (tick Production):
+   REQUIRE_USER_KEY = 1
+   OWNER_EMAILS = gmail của chủ app (nhiều email cách nhau bằng dấu phẩy, không khoảng trắng)
+   (giữ nguyên REQUIRE_LOGIN=1, ALLOWED_EMAILS, GEMINI_API_KEY)
+   rồi Redeploy.
+5. Kiểm tra: mở /api/auth-config (vẫn {"batBuoc":true,...}); đăng nhập bằng Gmail KHÔNG nằm trong OWNER_EMAILS -> phải hiện màn "Nhập khóa Gemini của bạn".
